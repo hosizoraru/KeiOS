@@ -1,0 +1,51 @@
++ SDK=/home/runner/work/_temp/android-sdk
++ mkdir -p /home/runner/work/_temp/android-sdk/cmdline-tools
++ curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
++ unzip -q /tmp/tools.zip -d /home/runner/work/_temp/android-sdk/cmdline-tools
++ mv /home/runner/work/_temp/android-sdk/cmdline-tools/cmdline-tools /home/runner/work/_temp/android-sdk/cmdline-tools/latest
++ yes
++ /home/runner/work/_temp/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/home/runner/work/_temp/android-sdk --licenses
+yes: standard output: Broken pipe
++ /home/runner/work/_temp/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/home/runner/work/_temp/android-sdk 'platforms;android-35' 'build-tools;35.0.0'
+++ echo /home/runner/work/_temp/android-sdk/build-tools/35.0.0
++ BT=/home/runner/work/_temp/android-sdk/build-tools/35.0.0
++ ln -s /home/runner/work/_temp/android-sdk/build-tools/35.0.0 /home/runner/work/_temp/android-sdk/android-15
++ export ANDROID_SDK_ROOT=/home/runner/work/_temp/android-sdk
++ ANDROID_SDK_ROOT=/home/runner/work/_temp/android-sdk
++ echo '== tests'
+== tests
++ cd gupdate
++ bash test/run.sh
+  ok   sameVersion(2.6.0, 16-2.6.0)
+  ok   sameVersion(16-2.6.0, 2.6.0)
+  ok   sameVersion(16-2.6.0, 2.6.0)
+  ok   sameVersion(2.6.0, 16-2.6.0)
+  ok   sameVersion(2.6.0, v2.6.0-20240101)
+  ok   sameVersion(v2.6.0-20240101, 2.6.0)
+  ok   sameVersion(2.6.0, 2.6)
+  ok   sameVersion(2.6, 2.6.0)
+  ok   !sameVersion(1.2.3, 2.3)
+  ok   !sameVersion(2.6.0, 2.6.1)
+  ok   isNewer(1.10.10, 1.10.9)
+  ok   isNewer(2.0, 1.99.99)
+  ok   !isNewer(1.10.9, 1.10.10)
+  ok   !isNewer(2.6.0, 16-2.6.0)
+  ok   compare 缺段视 0
+  ok   classify(home-assistant/core) → 非 App · Home Assistant 相关（topic: home-assistant）
+  ok   classify(topjohnwu/Magisk) → Android App · Kotlin · topic android
+  ok   classify(some/magisk-module) → 非 App · Magisk / 内核模块（topic: magisk-module）
+  ok   classify(EdgeX) → Android App · Kotlin · topic android · 提到 APK
+  ok   classify(KsuWebUI) → Android App · Java · topic android
+  ok   classify(MapAdKiller) → Android App · Kotlin
+  ok   classify(rust/cli) → 非 App · 命中文档/模块类关键词「command line」
+  ok   classify(a/empty) → Android App · Kotlin
+  ok   classify(a/readme-only) → 待确认 · C++，建议验证 APK
+ALL PASS
++ echo '== build'
+== build
++ GUPDATE_UNSIGNED=1
++ bash build.sh
+[1/6] aapt2 compile
+[2/6] aapt2 link
+12-05 07:43:07.739  2390  2390 W ziparchive: Unable to open '/home/runner/work/_temp/android-sdk/android-35/android.jar': No such file or directory
+error: failed to open APK: I/O error.
