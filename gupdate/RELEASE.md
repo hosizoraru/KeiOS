@@ -1,20 +1,10 @@
-## 1.12.0
+## 1.12.1
 
-StarList 导入的筛选逻辑整个重做。老规则是"不像其他平台就算 Android"，于是收藏里的 Home Assistant 集成和 Magisk 模块全被塞进「待确认」，默认视图又显示全部，一进页面几百行。
+StarList 列表页按真机反馈再整理一轮。
 
-**新规则：仓库要证明自己发 Android 应用，否则不进 App 桶。**
-
-- 硬排除并写明原因：Home Assistant 生态 topic、`magisk-module`/`zygisk`/`lsposed`/`kernel` 类 topic、Python/Shell/Dockerfile 等语言、`dotfiles`/`awesome-`/教程/壁纸/CLI 等关键词。
-- 正向打分：Kotlin/Java/Dart 或 `android`/`apk` topic 各 3 分，描述提到 APK 2 分，C/C++/Rust/Go 1 分；≥3 分为 App，1–2 分为待确认，0 分为非 App。
-- 保留两个例外：`Magisk` 本体是 App 不被排除（只排除 `magisk-module`），Xposed 模块项目照常识别。
-
-**界面**
-
-- 默认只列 App；类型 chips 带数量（App / 待确认 / 非 App / 归档），点击切换。
-- 新增搜索框，支持仓库名、描述、语言、topic。
-- 每行显示归类理由，规则不再黑箱。
-- 桶内按 star 排序；长按任意行可忽略，动作行「恢复忽略」可一键找回。
-
-已知限制：Star List HTML 来源没有描述/topic，只能判为「待确认」。
+- 已追踪的仓库不再出现在导入列表，底部计数改为「已选 N / 可导入 M」，M 已扣除已追踪与已忽略。
+- 操作区从 6 个 12sp 文字链接改为 3 个 40dp 按钮（选推荐 / 全选 / 验证 APK）+ 一个「⋯」（清空选择、恢复忽略）；删除「跳过已追踪」，「选择当前」并入「全选」。
+- 只有标题栏与类型条固定，来源/输入/读取/搜索/操作全部随列表滚动，单屏可见条目更多。
+- 「读取并预览」由 accent 蓝底黑字改为 soft 底 + 描边 + accent 文字；「导入已选」同步改为 soft 底 + good 文字，与整体 UI 一致。
 
 签名证书未变，可直接覆盖安装。

@@ -39,10 +39,8 @@ public final class StarListActivity extends Activity {
     private static final int SOURCE_LIST = 2;
 
     private static final int FILTER_ALL = 0;
-    private static final int FILTER_IMPORTABLE = 1;
     private static final int FILTER_VERIFIED = 2;
     private static final int FILTER_SELECTED = 3;
-    private static final int FILTER_TRACKED = 4;
 
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -56,7 +54,6 @@ public final class StarListActivity extends Activity {
     private String token = "";
     private int source = SOURCE_MINE;
     private int filter = FILTER_ALL;
-    private boolean includeTracked = false;
     private boolean loading = false;
 
     private EditText input;
@@ -68,7 +65,7 @@ public final class StarListActivity extends Activity {
     private TextView importButton;
     private TextView countLabel;
     private TextView[] sourceChips = new TextView[3];
-    private TextView[] filterChips = new TextView[5];
+    private TextView viewFilterChip;
     private TextView[] qualityChips = new TextView[4];
     private StarAdapter adapter;
 
@@ -112,24 +109,30 @@ public final class StarListActivity extends Activity {
         root.setBackgroundColor(Theme.surface);
         root.setFitsSystemWindows(true);
 
+        // Pinned: the title bar and the type strip. The import form below them scrolls away with
+        // the list, so the first screen is not eaten by it.
         root.addView(buildHeader());
-        root.addView(buildSourceRow());
-        root.addView(buildInputRow());
-        root.addView(buildLoadButton());
-        root.addView(buildSearchRow());
-        root.addView(buildStatus());
-        root.addView(buildQualityChips());
-        root.addView(buildFilterChips());
-        root.addView(buildActionRow());
+        root.addView(buildTypeBar());
 
         ListView list = new ListView(this);
         list.setDivider(null);
         list.setDividerHeight(0);
         list.setPadding(dp(14), 0, dp(14), dp(6));
         list.setClipToPadding(false);
+        list.addHeaderView(buildSourceRow(), null, false);
+        list.addHeaderView(buildInputRow(), null, false);
+        list.addHeaderView(buildLoadButton(), null, false);
+        list.addHeaderView(buildSearchRow(), null, false);
+        list.addHeaderView(buildActionRow(), null, false);
+
         adapter = new StarAdapter();
         list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> toggle(visible.get(position)));
+        final int headers = list.getHeaderViewsCount();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            int index = position - headers;
+            if (index < 0 || index >= visible.size()) return;
+            toggle(visible.get(index));
+        });
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -219,8 +222,8 @@ public final class StarListActivity extends Activity {
         loadButton.setTextSize(14);
         loadButton.setTypeface(Typeface.DEFAULT_BOLD);
         loadButton.setGravity(Gravity.CENTER);
-        loadButton.setTextColor(0xFF0B0B0C);
-        loadButton.setBackground(round(Theme.accent, 0, 12, 0));
+        loadButton.setTextColor(Theme.accent);
+        loadButton.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
         loadButton.setPadding(0, dp(12), 0, dp(12));
         loadButton.setOnClickListener(v -> load());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -268,21 +271,15 @@ public final class StarListActivity extends Activity {
         status.setTextSize(12);
         status.setTextColor(Theme.textSecondary);
         status.setPadding(dp(16), dp(8), dp(16), dp(2));
-        status.setText("选择来源后读取列表，预览阶段可以筛选和取消勾选。");
+        status.setText("已追踪的仓库不会再列出来。");
         return status;
     }
 
-    private View buildQualityChips() {
+    private View buildTypeBar() {
         LinearLayout holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);
-        holder.setPadding(0, dp(8), 0, 0);
-
-        TextView label = new TextView(this);
-        label.setText("项目类型");
-        label.setTextSize(11.5f);
-        label.setTextColor(Theme.textFaint);
-        label.setPadding(dp(16), 0, 0, dp(4));
-        holder.addView(label);
+        holder.setBackgroundColor(Theme.surface);
+        holder.setPadding(0, dp(6), 0, dp(2));
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -306,89 +303,113 @@ public final class StarListActivity extends Activity {
             row.addView(chip, params);
             qualityChips[i] = chip;
         }
+
+        TextView view = new TextView(this);
+        view.setTextSize(12);
+        view.setPadding(dp(10), dp(6), dp(10), dp(6));
+        view.setOnClickListener(v -> pickViewFilter());
+        viewFilterChip = view;
+        LinearLayout.LayoutParams viewParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        viewParams.setMargins(0, 0, dp(8), 0);
+        row.addView(view, viewParams);
+
         scroll.addView(row);
         holder.addView(scroll);
+        holder.addView(buildStatus());
         return holder;
     }
 
-    private View buildFilterChips() {
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setPadding(dp(14), dp(8), dp(14), 0);
-        String[] names = {"全部", "可导入", "已验证 APK", "已选择", "已追踪"};
-        for (int i = 0; i < names.length; i++) {
-            final int index = i;
-            TextView chip = new TextView(this);
-            chip.setText(names[i]);
-            chip.setTextSize(12);
-            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
-            chip.setOnClickListener(v -> {
-                filter = index;
-                refreshChips();
-                renderList();
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.setMargins(0, 0, dp(8), 0);
-            row.addView(chip, params);
-            filterChips[i] = chip;
-        }
-        scroll.addView(row);
-        return scroll;
+    /** View filter moved off the toolbar: three options in one sheet instead of three chips. */
+    private void pickViewFilter() {
+        String[] labels = {"全部", "已验证 APK", "已选择"};
+        int checked = filter == FILTER_VERIFIED ? 1 : filter == FILTER_SELECTED ? 2 : 0;
+        Ui.list(this, "视图", labels, checked, index -> {
+            filter = index == 1 ? FILTER_VERIFIED : index == 2 ? FILTER_SELECTED : FILTER_ALL;
+            refreshChips();
+            renderList();
+        });
     }
 
     private View buildActionRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(6), dp(14), dp(4));
+        row.setPadding(dp(14), dp(10), dp(14), dp(4));
 
-        row.addView(action("选择推荐", v -> {
-            for (StarCandidate candidate : visible) {
-                if (!candidate.tracked && candidate.quality == StarCandidate.Q_APP) {
+        row.addView(pillButton("选推荐", Theme.good, v -> {
+            for (StarCandidate candidate : all) {
+                if (!candidate.tracked && !isIgnored(candidate)
+                        && candidate.quality == StarCandidate.Q_APP) {
                     candidate.selected = true;
                 }
             }
             refreshChips();
             renderList();
-        }), actionParams());
-        row.addView(action("选择当前", v -> {
+        }), weight());
+
+        row.addView(pillButton("全选", Theme.accent, v -> {
             for (StarCandidate candidate : visible) {
-                if (includeTracked || !candidate.tracked) candidate.selected = true;
+                if (!candidate.tracked) candidate.selected = true;
             }
             refreshChips();
             renderList();
-        }), actionParams());
-        row.addView(action("清空", v -> {
-            for (StarCandidate candidate : all) candidate.selected = false;
-            refreshChips();
-            renderList();
-        }), actionParams());
+        }), weight());
 
-        TextView verify = action("验证 APK", v -> verifySelected());
-        row.addView(verify, actionParams());
+        row.addView(pillButton("验证 APK", Theme.accent, v -> verifySelected()), weight());
 
-        row.addView(action("恢复忽略", v -> {
-            if (settings.starIgnored.isEmpty()) {
-                toast("没有被忽略的仓库");
-                return;
+        TextView more = new TextView(this);
+        more.setText("\u22ef");
+        more.setTextSize(18);
+        more.setGravity(Gravity.CENTER);
+        more.setTextColor(Theme.textSecondary);
+        more.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
+        more.setOnClickListener(v -> showMoreActions());
+        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(dp(44), dp(40));
+        moreParams.setMargins(dp(6), 0, 0, 0);
+        row.addView(more, moreParams);
+        return row;
+    }
+
+    private void showMoreActions() {
+        Ui.list(this, "更多操作", new String[]{"清空选择", "恢复忽略"}, -1, index -> {
+            if (index == 0) {
+                for (StarCandidate candidate : all) candidate.selected = false;
+            } else {
+                if (settings.starIgnored.isEmpty()) {
+                    toast("没有被忽略的仓库");
+                    return;
+                }
+                int size = settings.starIgnored.size();
+                settings.starIgnored.clear();
+                settings.save(this);
+                toast("已恢复 " + size + " 个仓库");
             }
-            int size = settings.starIgnored.size();
-            settings.starIgnored.clear();
-            settings.save(this);
-            refreshChips();
-            renderList();
-            toast("已恢复 " + size + " 个仓库");
-        }), actionParams());
-
-        TextView conflict = action("跳过已追踪", v -> {
-            includeTracked = !includeTracked;
             refreshChips();
             renderList();
         });
-        row.addView(conflict, actionParams());
-        return row;
+    }
+
+    /** Full-width-ish action pill: real background and 40dp height, not a bare text link. */
+    private TextView pillButton(String text, int color, View.OnClickListener listener) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setTextSize(13);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setTextColor(color);
+        button.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
+        button.setMinHeight(dp(40));
+        button.setPadding(dp(10), dp(10), dp(10), dp(10));
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(0, 0, dp(6), 0);
+        return params;
     }
 
     private TextView action(String text, View.OnClickListener listener) {
@@ -423,8 +444,8 @@ public final class StarListActivity extends Activity {
         importButton.setText("导入已选");
         importButton.setTextSize(14);
         importButton.setTypeface(Typeface.DEFAULT_BOLD);
-        importButton.setTextColor(0xFF0B0B0C);
-        importButton.setBackground(round(Theme.good, 0, 12, 0));
+        importButton.setTextColor(Theme.good);
+        importButton.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
         importButton.setPadding(dp(20), dp(11), dp(20), dp(11));
         importButton.setOnClickListener(v -> importSelected());
         bar.addView(importButton);
@@ -466,10 +487,11 @@ public final class StarListActivity extends Activity {
                     ? roundWithStroke(Theme.soft, Theme.accent, 10)
                     : round(Theme.soft, 0, 10, 0));
         }
-        for (int i = 0; i < filterChips.length; i++) {
-            boolean active = i == filter;
-            filterChips[i].setTextColor(active ? Theme.accent : Theme.textSecondary);
-            filterChips[i].setBackground(active
+        if (viewFilterChip != null) {
+            boolean active = filter != FILTER_ALL;
+            viewFilterChip.setText(viewFilterLabel());
+            viewFilterChip.setTextColor(active ? Theme.accent : Theme.textFaint);
+            viewFilterChip.setBackground(active
                     ? roundWithStroke(Theme.soft, Theme.accent, 10)
                     : roundSet(Theme.soft));
         }
@@ -488,7 +510,7 @@ public final class StarListActivity extends Activity {
         int selected = 0;
         int ignored = settings.starIgnored.size();
         for (StarCandidate candidate : all) if (candidate.selected) selected++;
-        countLabel.setText("已选 " + selected + " / " + (all.size() - ignored));
+        countLabel.setText("已选 " + selected + " / " + listable());
         importButton.setEnabled(selected > 0);
         importButton.setAlpha(selected > 0 ? 1f : 0.5f);
         importButton.setText(selected > 0 ? "导入 " + selected + " 项" : "导入已选");
@@ -520,6 +542,14 @@ public final class StarListActivity extends Activity {
         return drawable;
     }
 
+    private String viewFilterLabel() {
+        switch (filter) {
+            case FILTER_VERIFIED: return "视图·已验证";
+            case FILTER_SELECTED: return "视图·已选";
+            default: return "视图";
+        }
+    }
+
     private int qualityColor(int quality) {
         switch (quality) {
             case StarCandidate.Q_APP: return Theme.good;
@@ -528,6 +558,16 @@ public final class StarListActivity extends Activity {
             case StarCandidate.Q_ARCHIVED: return Theme.danger;
             default: return Theme.accent;
         }
+    }
+
+    /** Rows that can appear in the list: not tracked, not ignored. */
+    private int listable() {
+        int count = 0;
+        for (StarCandidate candidate : all) {
+            if (candidate.tracked || isIgnored(candidate)) continue;
+            count++;
+        }
+        return count;
     }
 
     private int countQuality(int quality) {
@@ -631,21 +671,17 @@ public final class StarListActivity extends Activity {
     private void renderList() {
         visible.clear();
         for (StarCandidate candidate : all) {
+            // already tracked repos are never listed again, so nothing here needs explaining
+            if (candidate.tracked) continue;
             if (isIgnored(candidate)) continue;
             if (!qualityFilter.contains(candidate.quality)) continue;
             if (!query.isEmpty() && !matches(candidate)) continue;
             switch (filter) {
-                case FILTER_IMPORTABLE:
-                    if (candidate.tracked) continue;
-                    break;
                 case FILTER_VERIFIED:
                     if (!candidate.verified) continue;
                     break;
                 case FILTER_SELECTED:
                     if (!candidate.selected) continue;
-                    break;
-                case FILTER_TRACKED:
-                    if (!candidate.tracked) continue;
                     break;
                 default:
                     break;
@@ -675,10 +711,6 @@ public final class StarListActivity extends Activity {
     }
 
     private void toggle(StarCandidate candidate) {
-        if (candidate.tracked && !includeTracked) {
-            toast("这个仓库已经在跟踪列表里");
-            return;
-        }
         candidate.selected = !candidate.selected;
         refreshChips();
         adapter.notifyDataSetChanged();
@@ -754,15 +786,15 @@ public final class StarListActivity extends Activity {
                 }
             }
             if (existing != null) {
-                if (!includeTracked) {
-                    skipped++;
-                    continue;
-                }
+                // already tracked: the importer no longer lists these, so this only happens when
+                // the repo was added from another screen in between
                 if (existing.packageName.isEmpty() && !candidate.pkg.isEmpty()) {
                     existing.packageName = candidate.pkg;
                     existing.pkgMatch = "apk";
+                    updated++;
+                } else {
+                    skipped++;
                 }
-                updated++;
                 continue;
             }
             TrackedItem item = new TrackedItem();
