@@ -30,12 +30,20 @@ final class Glass {
 
     static void blur(View view) {
         if (view == null || !supported()) return;
-        float radius = RADIUS_DP * view.getResources().getDisplayMetrics().density;
-        view.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
+        try {
+            float radius = RADIUS_DP * view.getResources().getDisplayMetrics().density;
+            view.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
+        } catch (Throwable error) {
+            // A driver that refuses the effect just gets the flat translucent sheet instead.
+            Crash.note(view.getContext(), "blur " + error);
+        }
     }
 
     static void clear(View view) {
         if (view == null || !supported()) return;
-        view.setRenderEffect(null);
+        try {
+            view.setRenderEffect(null);
+        } catch (Throwable ignored) {
+        }
     }
 }

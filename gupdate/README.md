@@ -4,7 +4,7 @@
 
 从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 184 KB。
 
-- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.9
+- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.10
 - 与 KeiOS 导出文件双向互通：`keios-github-tracks-yyMMdd-HHmm.json`
 
 ## 功能
@@ -37,7 +37,6 @@ bash build.sh
 src/com/gupdate/app/   31 个类，无第三方依赖
 res/                   布局、drawable、深浅两套颜色 token
 test/                  纯 JVM 测试（版本比较、StarList 分类器）
-test/run.sh            `bash test/run.sh` 跑逻辑测试
 AndroidManifest.xml
 build.sh
 docs/说明.md           逐版本变更与取舍理由
@@ -56,5 +55,4 @@ bash test/run.sh
 - 私有仓库的安装包下载成问题：DownloadManager 带不了 `Authorization`，这类资产会 404。
 - 绑定「已安装应用」依赖 `QUERY_ALL_PACKAGES`；上架 Google Play 会被重点审核。
 - 界面与交互没有自动化验证（构建机无设备），浅色模式风险最高。
-- 弹层玻璃需要 API 31+ 才有实时模糊；更早系统只有半透明色块，不做假模糊。
 - 前台服务在部分系统上需允许「后台运行」才能长时间保活，被系统强制冻结时检测会中断（表现为进度停住，重进应用可继续）。

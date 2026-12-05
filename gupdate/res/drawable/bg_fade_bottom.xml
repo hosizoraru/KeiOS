@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Lets the last row dissolve into the surface instead of being cut by a hard edge. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient
-        android:angle="270"
-        android:endColor="?attr/kSurface"
-        android:startColor="@android:color/transparent" />
-</shape>

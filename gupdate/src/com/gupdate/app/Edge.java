@@ -27,6 +27,16 @@ final class Edge {
 
     /** Must be called after setTheme/super.onCreate but before the content view is measured. */
     static void install(Activity activity) {
+        try {
+            installUnsafe(activity);
+        } catch (Throwable error) {
+            // Decorating the window is cosmetic. If an OEM build disagrees with any of it, the
+            // app still has to open — that is the whole point of this guard.
+            Crash.note(activity, "edge install " + error);
+        }
+    }
+
+    private static void installUnsafe(Activity activity) {
         Window window = activity.getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         window.setStatusBarColor(Color.TRANSPARENT);
@@ -61,28 +71,31 @@ final class Edge {
         final int padRight = root.getPaddingRight();
         final int padBottom = root.getPaddingBottom();
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            int left;
-            int top;
-            int right;
-            int bottom;
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                left = bars.left;
-                top = bars.top;
-                right = bars.right;
-                bottom = bars.bottom;
-                // With edge to edge the window no longer resizes itself for the keyboard, so the
-                // IME inset has to be treated as bottom padding or the field would sit under it.
-                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                bottom = Math.max(bottom, ime.bottom);
-            } else {
-                left = insets.getSystemWindowInsetLeft();
-                top = insets.getSystemWindowInsetTop();
-                right = insets.getSystemWindowInsetRight();
-                bottom = insets.getSystemWindowInsetBottom();
+            try {
+                int left;
+                int top;
+                int right;
+                int bottom;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    left = bars.left;
+                    top = bars.top;
+                    right = bars.right;
+                    bottom = bars.bottom;
+                    // With edge to edge the window no longer resizes for the keyboard, so the IME
+                    // inset has to be treated as bottom padding or the field sits under it.
+                    bottom = Math.max(bottom, insets.getInsets(WindowInsets.Type.ime()).bottom);
+                } else {
+                    left = insets.getSystemWindowInsetLeft();
+                    top = insets.getSystemWindowInsetTop();
+                    right = insets.getSystemWindowInsetRight();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                view.setPadding(padLeft + left, padTop + top, padRight + right, padBottom + bottom);
+            } catch (Throwable ignored) {
+                // keep the layout as it is rather than crash on a bad inset dispatch
             }
-            view.setPadding(padLeft + left, padTop + top, padRight + right, padBottom + bottom);
             return insets;
         });
         root.requestApplyInsets();
@@ -90,11 +103,15 @@ final class Edge {
 
     /** Height of the navigation bar inset, used by the translucent sheet to stay above the pill. */
     static int navBottom(View anchor) {
-        WindowInsets insets = anchor.getRootWindowInsets();
-        if (insets == null) return 0;
-        if (Build.VERSION.SDK_INT >= 30) {
-            return insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        try {
+            WindowInsets insets = anchor.getRootWindowInsets();
+            if (insets == null) return 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                return insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            }
+            return insets.getSystemWindowInsetBottom();
+        } catch (Throwable ignored) {
+            return 0;
         }
-        return insets.getSystemWindowInsetBottom();
     }
 }

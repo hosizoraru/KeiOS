@@ -3,7 +3,7 @@
     android:id="@+id/screen"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_screen"
+    android:background="?attr/kSurface"
     android:orientation="vertical"
     android:paddingStart="14dp"
     android:paddingTop="12dp"
@@ -361,10 +361,10 @@
             android:scrollbars="none" />
 
         <View
+            android:id="@+id/fade"
             android:layout_width="match_parent"
             android:layout_height="22dp"
-            android:layout_gravity="bottom"
-            android:background="@drawable/bg_fade_bottom" />
+            android:layout_gravity="bottom" />
 
         <LinearLayout
             android:id="@+id/emptyState"

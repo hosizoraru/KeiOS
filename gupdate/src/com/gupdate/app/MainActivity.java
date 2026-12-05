@@ -46,6 +46,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -153,12 +155,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         setTheme(Theme.themeRes(this, settings));
         super.onCreate(savedInstanceState);
         Crash.install(this);
-        Theme.load(this);
+        // Anything that can throw while the screen is being built lands in the handler below, so a
+        // bad device or a bad resource can never turn into an unreadable crash dialog.
+        try {
+            Theme.load(this);
         Theme.ripple = Theme.light(this, settings) ? 0x14000000 : 0x1FFFFFFF;
         Edge.install(this);
         Theme.applyBars(getWindow(), Theme.light(this, settings));
         setContentView(R.layout.activity_main);
         screen = findViewById(R.id.screen);
+        Backdrop.wash(screen);
+        Backdrop.fade(findViewById(R.id.fade));
         Edge.fit(screen);
 
         listView = findViewById(R.id.list);
@@ -264,6 +271,33 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         applyFilter();
         handleIntent(getIntent());
         postLaunchCheck();
+        } catch (Throwable error) {
+            showStartupFailure(error);
+        }
+    }
+
+    /**
+     * Last resort: if building the list fails, still show something readable instead of dying.
+     * A crash before the window is up leaves no way to read the trace, and this round was exactly
+     * that case, so the message goes straight on screen.
+     */
+    private void showStartupFailure(Throwable error) {
+        Crash.note(this, "startup " + error);
+        try {
+            StringWriter buffer = new StringWriter();
+            buffer.write("启动失败\n\n");
+            error.printStackTrace(new PrintWriter(buffer));
+            TextView view = new TextView(this);
+            view.setText(buffer.toString());
+            view.setTextSize(12f);
+            view.setTextColor(0xFFFF8A80);
+            view.setBackgroundColor(0xFF0B0B0C);
+            view.setPadding(dp(16), dp(24), dp(16), dp(24));
+            view.setTextIsSelectable(true);
+            setContentView(view);
+        } catch (Throwable ignored) {
+            // nothing left to try
+        }
     }
 
     /**
@@ -1538,7 +1572,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.9\n");
+        sb.append("应用 com.gupdate.app 1.12.10\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");

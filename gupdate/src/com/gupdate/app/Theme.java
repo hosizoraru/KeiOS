@@ -93,6 +93,14 @@ final class Theme {
      */
     static void applyBars(Window window, boolean light) {
         if (window == null) return;
+        try {
+            applyBarsUnsafe(window, light);
+        } catch (Throwable error) {
+            Crash.note(window.getContext(), "bars " + error);
+        }
+    }
+
+    private static void applyBarsUnsafe(Window window, boolean light) {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {

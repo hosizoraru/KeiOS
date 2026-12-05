@@ -1,6 +1,11 @@
 package com.gupdate.app;
 
+import android.content.ContentValues;
 import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -40,11 +45,48 @@ final class Crash {
                 buffer.write("\n");
                 error.printStackTrace(new PrintWriter(buffer));
                 write(app, buffer.toString());
+                mirror(app, buffer.toString());
             } catch (Throwable ignored) {
                 // the crash itself stays the priority: never mask it with a logging failure
             }
             if (previous != null) previous.uncaughtException(thread, error);
         });
+    }
+
+    /**
+     * Copies the trace somewhere the user can actually reach it.
+     *
+     * The files directory is invisible without root, and a crash that happens before the UI is up
+     * cannot be read out of the in-app debug page — which is exactly when the trace matters most.
+     * Download/G-Update is writable through MediaStore with no permission on Q and later.
+     */
+    private static void mirror(Context context, String text) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, "G-Update-crash.txt");
+            values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+            values.put(MediaStore.Downloads.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/G-Update");
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = context.getContentResolver()
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return;
+            java.io.OutputStream out = context.getContentResolver().openOutputStream(uri);
+            if (out != null) {
+                try {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                } finally {
+                    out.close();
+                }
+            }
+            values.clear();
+            values.put(MediaStore.Downloads.IS_PENDING, 0);
+            context.getContentResolver().update(uri, values, null, null);
+        } catch (Throwable ignored) {
+            // diagnostics only
+        }
     }
 
     private static void write(Context context, String text) throws Exception {
