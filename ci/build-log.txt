@@ -59,6 +59,9 @@ yes: standard output: Broken pipe
   ok   零宽字符
   ok   换行夹带
   ok   大小写不敏感 host
+  ok   仓库链接取作者
+  ok   ?tab=repositories 仍是用户
+  ok   仓库链接带 ?tab
   ok   用户主页
   ok   带 /users/ 前缀
   ok   带末尾斜杠
@@ -85,7 +88,7 @@ Note: Recompile with -Xlint:deprecation for details.
 [4/6] d8
 [5/6] package
 [6/6] sign
--rw-r--r-- 1 runner runner 180K Dec  5 23:07 G-Update-1.12.12-unsigned.apk
+-rw-r--r-- 1 runner runner 184K Dec  5 23:30 G-Update-1.12.13-unsigned.apk
 OK (unsigned)
-+ ls -l G-Update-1.12.12-unsigned.apk
--rw-r--r-- 1 runner runner 183609 Dec  5 23:07 G-Update-1.12.12-unsigned.apk
++ ls -l G-Update-1.12.13-unsigned.apk
+-rw-r--r-- 1 runner runner 187628 Dec  5 23:30 G-Update-1.12.13-unsigned.apk
