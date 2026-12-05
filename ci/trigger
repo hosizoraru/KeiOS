@@ -1,2 +1,2 @@
-# placeholder — any push to gupdate re-runs the import workflow while it is temporarily push-triggered
-import 1.12.9 @ 2026-12-05T13:11Z
+# placeholder — touching this file (re)runs the release workflow while it is temporarily push-triggered
+release v1.12.9 @ 2026-12-05T13:17Z
