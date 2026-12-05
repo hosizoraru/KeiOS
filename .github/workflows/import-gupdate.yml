@@ -1,0 +1,29 @@
+name: import-gupdate
+on:
+  push:
+    branches: [gupdate]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    if: "!contains(github.event.head_commit.message, '[skip-import]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gupdate
+      - name: Unpack source bundle
+        run: |
+          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/jDA42ZVEpO"
+          rm -rf gupdate
+          mkdir -p gupdate
+          unzip -q /tmp/src.zip -d gupdate
+          ls gupdate
+      - name: Commit
+        run: |
+          git config user.name gupdate-import
+          git config user.email actions@users.noreply.github.com
+          git add -A gupdate
+          git commit -m "chore(gupdate): import source 1.10.4 [skip-import]" || echo nothing-to-commit
+          git push
