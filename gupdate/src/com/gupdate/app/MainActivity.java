@@ -209,13 +209,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 cancelView.setEnabled(false);
             }
         });
-        filterChipView.setOnClickListener(v -> {
-            filterMode = FILTER_ALL;
-            settings.filterMode = filterMode;
-            settings.save(this);
-            applyFilter();
-            updateHeader();
-        });
+        // The filter control sits on the "版本追踪" line, always visible: it shows the active
+        // filter instead of hiding itself, so "why am I only seeing 12 rows" is answerable there.
+        filterChipView.setOnClickListener(v -> showFilterDialog());
         // The "失败 N" cell is the natural way into the failed subset: 10 failures mixed into 30
         // rows are impossible to locate by scrolling.
         failedView.setOnClickListener(v -> {
@@ -341,6 +337,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             downloadReceiver = null;
         }
         worker.shutdownNow();
+        if (isFinishing()) CheckService.stop(this);
         super.onDestroy();
     }
 
@@ -811,6 +808,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         final boolean silent = autoCheckRun;
         autoCheckRun = false;
         checking = true;
+        CheckService.start(this, snapshot.size());
         if (perItem) {
             for (TrackedItem item : snapshot) item.checking = true;
             adapter.notifyDataSetChanged();
@@ -824,11 +822,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         notifyState.scopeCompact = perItem
                 ? getString(R.string.scope_single)
                 : getString(R.string.scope_all_compact, snapshot.size());
+        // Always notify, including the on-launch check: the island is how the user knows a
+        // refresh is actually running and what it found. "silent" now only mutes the toasts.
         if (perItem) {
-            if (!silent) KeiNotify.progress(this, notifyState);
+            KeiNotify.progress(this, notifyState);
             setState(getString(R.string.checking), Theme.accent);
         } else {
-            if (!silent) KeiNotify.progress(this, notifyState);
+            KeiNotify.progress(this, notifyState);
             progressView.setVisibility(View.VISIBLE);
             pullView.setVisibility(View.VISIBLE);
             pullView.setText(R.string.pull_loading);
@@ -855,7 +855,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         }
                     }
                 }
-                if (!silent) postProgress(notifyState);
+                postProgress(notifyState);
                 scheduleListRefresh();
             }
 
@@ -863,6 +863,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             public void onFinished(int ok, int failed, boolean rateLimited, boolean cancelled) {
                 checking = false;
                 currentRun = null;
+                // From here on the process may be frozen again like any other background app.
+                CheckService.stop(MainActivity.this);
                 cancelView.setVisibility(View.GONE);
                 for (TrackedItem item : snapshot) item.checking = false;
                 if (!perItem) {
@@ -897,9 +899,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 }
                 if (fellBack && !silent) {
                     toast("部分条目由 Atom 兜底：只有版本号和日期，没有安装包与说明");
-                }
-                if (silent) {
-                    return;
                 }
                 if (cancelled) {
                     notifyState.current = notifyState.total;
@@ -1180,11 +1179,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         failedView.setText(getString(R.string.stat_failed, failedCount));
         failedView.setAlpha(failedCount > 0 ? 1f : 0.6f);
 
+        filterChipView.setVisibility(View.VISIBLE);
         if (filterMode == FILTER_ALL) {
-            filterChipView.setVisibility(View.GONE);
+            filterChipView.setText(getString(R.string.filter_open));
+            filterChipView.setTextColor(Theme.textSecondary);
+            filterChipView.setBackgroundResource(R.drawable.bg_chip);
         } else {
-            filterChipView.setVisibility(View.VISIBLE);
             filterChipView.setText(getString(R.string.filter_chip, filterLabel(), adapter.getCount()));
+            filterChipView.setTextColor(Theme.good);
+            filterChipView.setBackgroundResource(R.drawable.bg_chip_green);
         }
     }
 
@@ -1292,29 +1295,46 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         startCheck(targets, false);
     }
 
-    private void showSortDialog() {
-        String[] labels = {
+    /**
+     * Sort basis and direction used to be two menu rows and two sheets; they are one decision, so
+     * they are one sheet. Tapping any row applies immediately, no confirm step.
+     */
+    private void showSortSheet() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = sectionLabel(R.string.sort_title);
+        body.addView(hint);
+        final String[] labels = {
                 getString(R.string.sort_recent),
                 getString(R.string.sort_name),
                 getString(R.string.sort_update),
         };
-        showChoiceSheet(R.string.sort_title, labels, sortMode, getString(R.string.sort_hint), which -> {
-            sortMode = which;
-            settings.sortMode = which;
-            settings.save(MainActivity.this);
-            applyFilter();
-            updateHeader();
-        });
-    }
-
-    private void showOrderDialog() {
-        String[] labels = {getString(R.string.order_asc), getString(R.string.order_desc)};
-        showChoiceSheet(R.string.menu_order, labels, orderAsc ? 0 : 1, null, which -> {
-            orderAsc = which == 0;
-            settings.orderAsc = orderAsc;
-            settings.save(MainActivity.this);
-            applyFilter();
-        });
+        for (int i = 0; i < labels.length; i++) {
+            final int which = i;
+            body.addView(choiceRow(labels[i], sortMode == which, v -> {
+                dismissSheet();
+                sortMode = which;
+                settings.sortMode = which;
+                settings.save(MainActivity.this);
+                applyFilter();
+                updateHeader();
+            }));
+        }
+        body.addView(sectionLabel(R.string.menu_order));
+        for (int i = 0; i < 2; i++) {
+            final boolean ascending = i == 0;
+            body.addView(choiceRow(
+                    getString(ascending ? R.string.order_asc : R.string.order_desc),
+                    orderAsc == ascending, v -> {
+                        dismissSheet();
+                        orderAsc = ascending;
+                        settings.orderAsc = orderAsc;
+                        settings.save(MainActivity.this);
+                        applyFilter();
+                        updateHeader();
+                    }));
+        }
+        showSheet(R.string.menu_sort, body, false, null);
     }
 
     private void showFilterDialog() {
@@ -1374,19 +1394,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             dismissSheet();
             startActivity(new Intent(this, PermissionsActivity.class));
         });
-        addSheetRow(body, R.drawable.ic_swap, R.string.menu_sort, String.valueOf(sortLabel()), v -> {
-            dismissSheet();
-            showSortDialog();
-        });
-        addSheetRow(body, R.drawable.ic_swap, R.string.menu_order,
-                orderAsc ? getString(R.string.order_asc) : getString(R.string.order_desc), v -> {
+        addSheetRow(body, R.drawable.ic_swap, R.string.menu_sort,
+                sortLabel() + " · " + (orderAsc ? getString(R.string.order_asc)
+                        : getString(R.string.order_desc)), v -> {
                     dismissSheet();
-                    showOrderDialog();
+                    showSortSheet();
                 });
-        addSheetRow(body, R.drawable.ic_filter, R.string.menu_filter, String.valueOf(filterLabel()), v -> {
-            dismissSheet();
-            showFilterDialog();
-        });
         if (failedCount > 0) {
             addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
                     getString(R.string.menu_retry_failed_count, failedCount), v -> {
@@ -1502,7 +1515,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.6\n");
+        sb.append("应用 com.gupdate.app 1.12.7\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");

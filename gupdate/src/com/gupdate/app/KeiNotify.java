@@ -29,6 +29,8 @@ final class KeiNotify {
     private static final int FIRST_ITEM_ID = 40001;
 
     static final String CHANNEL_ID = "github_refresh_channel_v2";
+    /** Quiet channel for the foreground-service notification; never used for results. */
+    static final String BUSY_CHANNEL_ID = "gupdate_busy_v1";
     static final int NOTIFICATION_ID = 38990;
     static final String ACTION_DISMISS = "com.gupdate.app.DISMISS_NOTIFICATION";
 
@@ -226,6 +228,48 @@ final class KeiNotify {
         } catch (SecurityException ignored) {
             // notification permission revoked between the check and the post
         }
+    }
+
+    /**
+     * The foreground-service notification. Deliberately quiet and on its own low-importance
+     * channel: it exists to keep the process schedulable while a refresh runs, not to announce
+     * anything. It is removed the moment the run ends, so nothing lingers in the shade.
+     */
+    static android.app.Notification busy(Context context, int total) {
+        ensureBusyChannel(context);
+        String text = total > 0
+                ? "正在检测 " + total + " 项，结束后自动释放"
+                : "正在检测更新";
+        android.app.Notification.Builder builder =
+                new android.app.Notification.Builder(context, BUSY_CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_refresh)
+                        .setContentTitle("G-Update 正在检测")
+                        .setContentText(text)
+                        .setContentIntent(openIntent(context))
+                        .setOngoing(true)
+                        .setShowWhen(false)
+                        .setSound(null)
+                        .setCategory(android.app.Notification.CATEGORY_SERVICE);
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(
+                    android.app.Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        return builder.build();
+    }
+
+    private static void ensureBusyChannel(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        if (manager.getNotificationChannel(BUSY_CHANNEL_ID) != null) return;
+        NotificationChannel channel = new NotificationChannel(
+                BUSY_CHANNEL_ID,
+                "后台检测",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("检测更新期间保持运行，结束后自动消失");
+        channel.setShowBadge(false);
+        channel.enableVibration(false);
+        channel.setSound(null, null);
+        manager.createNotificationChannel(channel);
     }
 
     private static Intent openApp(Context context) {

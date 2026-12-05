@@ -25,7 +25,8 @@
     <string name="selection_check">检测</string>
     <string name="selection_delete">删除</string>
     <string name="empty_action">导入跟踪配置</string>
-    <string name="filter_chip">筛选：%1$s · %2$d 项 ✕</string>
+    <string name="filter_chip">%1$s · %2$d 项</string>
+    <string name="filter_open">过滤</string>
     <string name="cancelling">取消中…</string>
     <string name="select_all_off">取消全选</string>
     <string name="checking_row">检查中…</string>

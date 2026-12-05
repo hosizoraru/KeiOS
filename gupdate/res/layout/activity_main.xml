@@ -94,21 +94,6 @@
                 android:indeterminateTint="?attr/kAccent"
                 android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/tvFilterChip"
-                android:minHeight="30dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_chip_green"
-                android:paddingStart="9dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="3dp"
-                android:textColor="?attr/kGood"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
             <View
                 android:layout_width="0dp"
                 android:layout_height="1dp"
@@ -156,6 +141,22 @@
                 android:textColor="?attr/kDanger"
                 android:textSize="11sp"
                 android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvFilterChip"
+                android:minHeight="30dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_chip"
+                android:gravity="center"
+                android:paddingStart="11dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="3dp"
+                android:text="@string/filter_open"
+                android:textColor="?attr/kTextSecondary"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
