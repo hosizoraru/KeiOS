@@ -1,7 +1,7 @@
 package com.gupdate.app;
 
 import android.app.Activity;
-import android.app.Dialog;
+import android.view.WindowInsets;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -126,7 +126,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private float pullStartY;
     private String pendingExport;
-    private Dialog sheet;
+    private View sheetOverlay;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1394,7 +1394,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.10.5\n");
+        sb.append("应用 com.gupdate.app 1.10.6\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -1590,6 +1590,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     @Override
     public void onBackPressed() {
+        if (sheetOverlay != null) {
+            dismissSheet();
+            return;
+        }
         if (selectionMode) {
             exitSelection();
             return;
@@ -1845,48 +1849,45 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        sheet = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
-        FrameLayout container = new FrameLayout(this);
-        // With targetSdk 35 the window ignores setNavigationBarColor, so the strip under the card
-        // used to be painted black by the system. The window now spans the whole screen and the
-        // card's own background covers that strip; the scrim is drawn in-window instead of using
-        // FLAG_DIM_BEHIND, which a full-screen window cannot dim against.
-        container.setBackgroundColor(0x8C000000);
-        FrameLayout.LayoutParams rootParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        rootParams.gravity = Gravity.BOTTOM;
-        container.addView(root, rootParams);
-        container.setOnClickListener(v -> dismissSheet());
-        root.setClickable(true);
-        sheet.setContentView(container);
+        // The sheet lives inside the activity window instead of a dialog window. A dialog is laid
+        // out inside the safe area on this device, so its card could never reach the physical
+        // bottom and the gap below it showed the system navigation strip. The activity window is
+        // already edge to edge, so a plain overlay covers that strip with the card's own colour.
+        final FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0x8C000000);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(v -> dismissSheet());
 
-        Window window = sheet.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setGravity(Gravity.BOTTOM);
-            Theme.applyBars(window, Theme.light(this, settings));
+        FrameLayout.LayoutParams rootParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rootParams.gravity = Gravity.BOTTOM;
+        root.setClickable(true);
+        root.setOnClickListener(v -> {
+        });
+        overlay.addView(root, rootParams);
+
+        int navInset = 0;
+        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        if (insets != null) {
             if (Build.VERSION.SDK_INT >= 30) {
-                window.setDecorFitsSystemWindows(false);
+                navInset = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
             } else {
-                window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                navInset = insets.getSystemWindowInsetBottom();
             }
         }
+        root.setPadding(dp(4), dp(4), dp(4), Math.max(navInset + dp(6), dp(12)));
 
-        final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.84f);
-        // Padding stays inside the rounded card, so the card keeps painting the navigation strip
-        // while the content sits above the gesture bar.
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int bottom = insets.getSystemWindowInsetBottom();
-            v.setPadding(dp(4), dp(4), dp(4), Math.max(bottom + dp(6), dp(12)));
-            return insets;
-        });
+        ViewGroup host = findViewById(android.R.id.content);
+        host.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        sheetOverlay = overlay;
 
-        sheet.show();
-        if (window != null) {
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT);
-        }
-        root.post(() -> capSheet(root, head, scroll, maxHeight, tall));
+        overlay.setAlpha(0f);
+        root.setTranslationY(dp(24));
+        overlay.animate().alpha(1f).setDuration(160).start();
+        root.animate().translationY(0f).setDuration(180).start();
+
+        final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.84f);        root.post(() -> capSheet(root, head, scroll, maxHeight, tall));
     }
 
     /**
@@ -1916,10 +1917,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void dismissSheet() {
-        if (sheet != null && sheet.isShowing()) {
-            sheet.dismiss();
+        View overlay = sheetOverlay;
+        sheetOverlay = null;
+        if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) overlay.getParent()).removeView(overlay);
         }
-        sheet = null;
     }
 
     private View quickAction(int iconRes, int labelRes, View.OnClickListener listener) {
