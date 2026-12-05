@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -48,6 +49,8 @@ public final class StarListActivity extends Activity {
     private final List<StarCandidate> all = new ArrayList<>();
     private final List<StarCandidate> visible = new ArrayList<>();
     private final Set<Integer> qualityFilter = new HashSet<>();
+    private StarCandidate lastToggled;
+    private long lastToggleAt;
     private final Set<String> trackedKeys = new HashSet<>();
 
     private Settings settings;
@@ -128,7 +131,19 @@ public final class StarListActivity extends Activity {
 
         adapter = new StarAdapter();
         list.setAdapter(adapter);
-        // 行自己处理点击（见 getView），列表不再挂 item-click，避免切换两次。
+        // 两条路都接上：行自身的点击在某些 ROM 上会被 ListView 的触摸判定吃掉，只剩列表这一层；
+        // 用 debounce 保证同一次点击只翻转一次。
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            int index = position - list.getHeaderViewsCount();
+            if (index < 0 || index >= visible.size()) return;
+            toggleOnce(visible.get(index));
+        });
+        list.setOnItemLongClickListener((parent, view, position, id) -> {
+            int index = position - list.getHeaderViewsCount();
+            if (index < 0 || index >= visible.size()) return false;
+            toggleIgnore(visible.get(index));
+            return true;
+        });
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -690,6 +705,15 @@ public final class StarListActivity extends Activity {
         return false;
     }
 
+    /** Guards against the row listener and the list listener both firing for one tap. */
+    private void toggleOnce(StarCandidate candidate) {
+        long now = SystemClock.uptimeMillis();
+        if (candidate == lastToggled && now - lastToggleAt < 120) return;
+        lastToggled = candidate;
+        lastToggleAt = now;
+        toggle(candidate);
+    }
+
     private void toggle(StarCandidate candidate) {
         candidate.selected = !candidate.selected;
         refreshChips();
@@ -900,7 +924,7 @@ public final class StarListActivity extends Activity {
             wrapper.setBackgroundResource(R.drawable.bg_card);
             wrapper.setForeground(Ui.ripple(StarListActivity.this, null, 10));
             wrapper.setClickable(true);
-            wrapper.setOnClickListener(v -> toggle(candidate));
+            wrapper.setOnClickListener(v -> toggleOnce(candidate));
             wrapper.setOnLongClickListener(v -> {
                 toggleIgnore(candidate);
                 return true;
