@@ -1,10 +1,8 @@
 name: release
-# Triggered by touching ci/trigger, or manually. Writes ci/log.txt so the run is diagnosable
-# without access to the Actions UI.
+# Manual only: publishes the version described in gupdate/RELEASE.md.
+# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
+# Edit the three constants below before dispatching for a new version.
 on:
-  push:
-    paths:
-      - 'ci/trigger'
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,13 +16,17 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: v1.12.5
+          APK_URL: https://aka.doubaocdn.com/s/UegPDQ1XFZ
+          SRC_URL: https://aka.doubaocdn.com/s/bfdTSVCjRJ
         run: |
           exec > >(tee ci/log.txt) 2>&1
           set -x
-          curl -fsSL -o G-Update-1.12.5.apk "https://aka.doubaocdn.com/s/UegPDQ1XFZ"
-          curl -fsSL -o G-Update-1.12.5-src.zip "https://aka.doubaocdn.com/s/bfdTSVCjRJ"
-          ls -l G-Update-1.12.5.apk G-Update-1.12.5-src.zip
-          gh release create v1.12.5 --repo shinnaluo/KeiOS --target gupdate --title "G-Update 1.12.5" --notes-file gupdate/RELEASE.md G-Update-1.12.5.apk G-Update-1.12.5-src.zip
+          VER="${TAG#v}"
+          curl -fsSL -o "G-Update-${VER}.apk" "$APK_URL"
+          curl -fsSL -o "G-Update-${VER}-src.zip" "$SRC_URL"
+          ls -l "G-Update-${VER}.apk" "G-Update-${VER}-src.zip"
+          gh release create "$TAG" --repo "${{ github.repository }}" --target gupdate --title "G-Update ${VER}" --notes-file gupdate/RELEASE.md "G-Update-${VER}.apk" "G-Update-${VER}-src.zip"
       - name: Save log
         if: always()
         run: |
