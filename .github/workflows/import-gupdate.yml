@@ -14,7 +14,7 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/ZbYHp3jGrm"
+          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/MUtWDDyUvH"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
