@@ -48,8 +48,8 @@ if [ ! -f gupdate-release.jks ]; then
         -dname "CN=G-Update, OU=Release, O=G-Update, C=CN" >/dev/null 2>&1
 fi
 "$BT/apksigner" sign --ks gupdate-release.jks --ks-pass pass:gupdate2026 --key-pass pass:gupdate2026 \
-    --min-sdk-version 26 --out G-Update-1.12.1.apk build/aligned.apk
-"$BT/apksigner" verify --min-sdk-version 26 G-Update-1.12.1.apk
+    --min-sdk-version 26 --out G-Update-1.12.2.apk build/aligned.apk
+"$BT/apksigner" verify --min-sdk-version 26 G-Update-1.12.2.apk
 
-ls -lh G-Update-1.12.1.apk
+ls -lh G-Update-1.12.2.apk
 echo "OK"
