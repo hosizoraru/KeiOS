@@ -41,6 +41,37 @@ yes: standard output: Broken pipe
   ok   classify(rust/cli) → 非 App · 命中文档/模块类关键词「command line」
   ok   classify(a/empty) → Android App · Kotlin
   ok   classify(a/readme-only) → 待确认 · C++，建议验证 APK
+  ok   普通仓库链接
+  ok   仓库链接生成 repoUrl
+  ok   releases 页
+  ok   releases/tag 页
+  ok   tree 深链
+  ok   blob 深链
+  ok   query 尾巴
+  ok   锚点
+  ok   .git 结尾
+  ok   ssh 克隆命令
+  ok   ssh url
+  ok   裸 owner/repo
+  ok   无协议域名
+  ok   聊天软件全角标点
+  ok   中文句号收尾
+  ok   零宽字符
+  ok   换行夹带
+  ok   大小写不敏感 host
+  ok   用户主页
+  ok   带 /users/ 前缀
+  ok   带末尾斜杠
+  ok   星标列表
+  ok   保留字不是用户
+  ok   topics 不是用户
+  ok   gist 不是仓库
+  ok   别的域名
+  ok   空串
+  ok   null
+  ok   纯中文
+  ok   JSON 不当链接
+  ok   非法 owner 下划线
 ALL PASS
 + echo '== build'
 == build
@@ -54,7 +85,7 @@ Note: Recompile with -Xlint:deprecation for details.
 [4/6] d8
 [5/6] package
 [6/6] sign
--rw-r--r-- 1 runner runner 173K Dec  5 13:49 G-Update-1.12.10-unsigned.apk
+-rw-r--r-- 1 runner runner 180K Dec  5 22:59 G-Update-1.12.11-unsigned.apk
 OK (unsigned)
-+ ls -l G-Update-1.12.10-unsigned.apk
--rw-r--r-- 1 runner runner 176599 Dec  5 13:49 G-Update-1.12.10-unsigned.apk
++ ls -l G-Update-1.12.11-unsigned.apk
+-rw-r--r-- 1 runner runner 183629 Dec  5 22:59 G-Update-1.12.11-unsigned.apk
