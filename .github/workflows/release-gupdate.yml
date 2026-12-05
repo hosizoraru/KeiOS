@@ -1,12 +1,15 @@
 name: release
-# Manual only: publishes a GitHub release for the version currently described in gupdate/.
-# Assets are pulled from the same CDN bundle used by import-gupdate.
+# Publishes a GitHub release for the version described in gupdate/. Assets are pulled from the
+# same CDN bundle used by import-gupdate.
 on:
+  push:
+    branches: [gupdate]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   release:
+    if: "!contains(github.event.head_commit.message, '[skip-release]')"
     runs-on: ubuntu-latest
     steps:
       - name: Fetch assets
@@ -28,7 +31,7 @@ jobs:
 ## 1.10.6
 - 弹层不再用 Dialog 窗口，改成活动窗口内的覆盖层，卡片底色铺到屏幕物理底部
 - 遮罩改为层内 scrim，点空白处关闭，进出场 160/180 ms
-- 导航条图标明暗跟随主题（1.10.5 起）
+- 导航条图标明暗跟随主题
 
 ## 已知问题
 - 日期后缀型 tag（如 v2.6.0-20240101）会永久报可更新
