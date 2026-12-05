@@ -1,7 +1,6 @@
 name: import-gupdate
-# Temporary push trigger to sync docs + LICENSE; reverted right after.
+# Manual only: rewrite with on: push to import a new source bundle, then revert.
 on:
-  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -23,5 +22,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "docs(gupdate): dedupe changelog, add Apache-2.0 LICENSE and NOTICE" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source" || echo nothing-to-commit
           git push
