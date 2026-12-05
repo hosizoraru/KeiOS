@@ -2,7 +2,12 @@ package com.gupdate.app;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Build;
 import android.util.TypedValue;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 
 /**
  * Palette resolved from the applied theme, so every programmatic view follows the light/dark
@@ -60,21 +65,56 @@ final class Theme {
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** The theme to apply before the content view is inflated. */
-    static int themeRes(Context context, Settings settings) {
-        boolean light;
+    /** Whether the current display mode resolves to the light palette. */
+    static boolean light(Context context, Settings settings) {
         switch (settings.displayMode) {
             case MODE_LIGHT:
-                light = true;
-                break;
+                return true;
             case MODE_DARK:
-                light = false;
-                break;
+                return false;
             default:
-                light = !isNight(context);
-                break;
+                return !isNight(context);
         }
-        return light ? R.style.AppTheme_Light : R.style.AppTheme;
+    }
+
+    /** The theme to apply before the content view is inflated. */
+    static int themeRes(Context context, Settings settings) {
+        return light(context, settings) ? R.style.AppTheme_Light : R.style.AppTheme;
+    }
+
+    /**
+     * System bar colours and icon appearance for one window.
+     *
+     * The navigation bar is the part that keeps going wrong: from targetSdk 35 the system ignores
+     * setNavigationBarColor and instead draws a contrast scrim behind the buttons, which reads as a
+     * black strip under a light sheet. Disabling that scrim and switching the icon appearance is
+     * the only part that still works, so both are done here for the activity and every dialog.
+     */
+    static void applyBars(Window window, boolean light) {
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+        window.setNavigationBarColor(surface);
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        }
+        View decor = window.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (light) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        decor.setSystemUiVisibility(flags);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                controller.setSystemBarsAppearance(light ? mask : 0, mask);
+            }
+        }
     }
 
     static String label(Settings settings) {
