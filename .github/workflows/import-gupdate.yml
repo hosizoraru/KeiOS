@@ -1,7 +1,6 @@
 name: import-gupdate
-# Temporary push trigger to import the 1.12.1 bundle; reverted right after.
+# Manual only: rewrite with on: push to import a new source bundle, then revert.
 on:
-  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -14,7 +13,7 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/MUtWDDyUvH"
+          curl -fsSL -o /tmp/src.zip "${{ github.event.inputs.url || 'https://aka.doubaocdn.com/s/MUtWDDyUvH' }}"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
@@ -23,5 +22,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source 1.12.1" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source" || echo nothing-to-commit
           git push
