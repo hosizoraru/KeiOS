@@ -1,15 +1,13 @@
 name: release
-# Publishes a GitHub release for the version described in gupdate/. Assets come from the same CDN
-# bundle used by import-gupdate; notes come from gupdate/RELEASE.md.
+# Manual only: publishes a GitHub release for the version described in gupdate/RELEASE.md.
+# Assets come from the same CDN bundle used by import-gupdate.
+# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
-  push:
-    branches: [gupdate]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   release:
-    if: "!contains(github.event.head_commit.message, '[skip-release]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
