@@ -24,9 +24,7 @@ jobs:
           curl -fsSL -o G-Update-1.12.5.apk "https://aka.doubaocdn.com/s/UegPDQ1XFZ"
           curl -fsSL -o G-Update-1.12.5-src.zip "https://aka.doubaocdn.com/s/bfdTSVCjRJ"
           ls -l G-Update-1.12.5.apk G-Update-1.12.5-src.zip
-          gh release create v1.12.5 --repo "${{ github.repository }}" --target gupdate \\
-            --title "G-Update 1.12.5" --notes-file gupdate/RELEASE.md \\
-            G-Update-1.12.5.apk G-Update-1.12.5-src.zip
+          gh release create v1.12.5 --repo shinnaluo/KeiOS --target gupdate --title "G-Update 1.12.5" --notes-file gupdate/RELEASE.md G-Update-1.12.5.apk G-Update-1.12.5-src.zip
       - name: Save log
         if: always()
         run: |
