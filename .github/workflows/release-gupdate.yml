@@ -3,7 +3,6 @@ name: release
 # Assets come from the same CDN bundle used by import-gupdate.
 # Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
-  push:
   workflow_dispatch:
 permissions:
   contents: write
