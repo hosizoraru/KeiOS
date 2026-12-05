@@ -32,6 +32,8 @@ final class Theme {
     static int lime;
     static int danger;
     static int iconTint;
+    /** Ripple tint: white haze on dark cards, ink haze on light ones. */
+    static int ripple = 0x1FFFFFFF;
 
     private Theme() {
     }

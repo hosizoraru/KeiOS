@@ -83,7 +83,7 @@
                 android:paddingBottom="2dp"
                 android:text="@string/api_badge"
                 android:textColor="?attr/kAccent"
-                android:textSize="10sp" />
+                android:textSize="10.5sp" />
 
             <ProgressBar
                 android:id="@+id/progress"
@@ -96,6 +96,7 @@
 
             <TextView
                 android:id="@+id/tvFilterChip"
+                android:minHeight="30dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
@@ -142,6 +143,7 @@
 
             <TextView
                 android:id="@+id/tvCancel"
+                android:minHeight="30dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
@@ -168,12 +170,12 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_chip"
                 android:paddingStart="10dp"
-                android:paddingTop="4dp"
+                android:paddingTop="5dp"
                 android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
+                android:paddingBottom="5dp"
                 android:text="0"
                 android:textColor="?attr/kAccent"
-                android:textSize="12sp" />
+                android:textSize="12.5sp" />
 
             <TextView
                 android:id="@+id/tvStable"
@@ -182,12 +184,12 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
                 android:paddingStart="10dp"
-                android:paddingTop="4dp"
+                android:paddingTop="5dp"
                 android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
+                android:paddingBottom="5dp"
                 android:text="@string/stat_stable"
                 android:textColor="?attr/kGood"
-                android:textSize="12sp" />
+                android:textSize="12.5sp" />
 
             <TextView
                 android:id="@+id/tvPre"
@@ -196,12 +198,12 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
                 android:paddingStart="10dp"
-                android:paddingTop="4dp"
+                android:paddingTop="5dp"
                 android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
+                android:paddingBottom="5dp"
                 android:text="@string/stat_pre"
                 android:textColor="?attr/kAccent"
-                android:textSize="12sp" />
+                android:textSize="12.5sp" />
 
             <TextView
                 android:id="@+id/tvFailed"
@@ -210,12 +212,12 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
                 android:paddingStart="10dp"
-                android:paddingTop="4dp"
+                android:paddingTop="5dp"
                 android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
+                android:paddingBottom="5dp"
                 android:text="@string/stat_failed"
-                android:textColor="#FF8A80"
-                android:textSize="12sp" />
+                android:textColor="?attr/kDanger"
+                android:textSize="12.5sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -295,7 +297,7 @@
             android:paddingBottom="6dp"
             android:text="@string/select_all"
             android:textColor="?attr/kAccent"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
 
         <TextView
             android:id="@+id/btnSelectionCheck"
@@ -307,7 +309,7 @@
             android:paddingBottom="6dp"
             android:text="@string/selection_check"
             android:textColor="?attr/kAccent"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
 
         <TextView
             android:id="@+id/btnSelectionDelete"
@@ -319,7 +321,7 @@
             android:paddingBottom="6dp"
             android:text="@string/selection_delete"
             android:textColor="?attr/kDanger"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
 
         <TextView
             android:id="@+id/btnSelectionDone"
@@ -331,7 +333,7 @@
             android:paddingBottom="6dp"
             android:text="@string/done"
             android:textColor="?attr/kTextSecondary"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
     </LinearLayout>
 
     <FrameLayout

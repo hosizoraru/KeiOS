@@ -19,7 +19,7 @@
         <item name="kSoftStroke">#232833</item>
         <item name="kTextPrimary">#E6ECF5</item>
         <item name="kTextSecondary">#8FA0B5</item>
-        <item name="kTextFaint">#5C6577</item>
+        <item name="kTextFaint">#7A8496</item>
         <item name="kAccent">#6FA8FF</item>
         <item name="kGood">#7CE38B</item>
         <item name="kLime">#D8FF5F</item>
@@ -49,8 +49,8 @@
         <item name="kSoftStroke">#E1E5EB</item>
         <item name="kTextPrimary">#171A1F</item>
         <item name="kTextSecondary">#5E6672</item>
-        <item name="kTextFaint">#9AA0AA</item>
-        <item name="kAccent">#2F6BEA</item>
+        <item name="kTextFaint">#64707F</item>
+        <item name="kAccent">#2563EB</item>
         <item name="kGood">#14884A</item>
         <item name="kLime">#6C7A00</item>
         <item name="kDanger">#C93B3B</item>

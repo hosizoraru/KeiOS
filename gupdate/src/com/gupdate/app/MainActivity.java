@@ -135,7 +135,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         settings = Settings.load(this);
         setTheme(Theme.themeRes(this, settings));
         super.onCreate(savedInstanceState);
+        Crash.install(this);
         Theme.load(this);
+        Theme.ripple = Theme.light(this, settings) ? 0x14000000 : 0x1FFFFFFF;
         Theme.applyBars(getWindow(), Theme.light(this, settings));
         setContentView(R.layout.activity_main);
 
@@ -145,6 +147,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         checkedAtView = findViewById(R.id.tvCheckedAt);
         stateView = findViewById(R.id.tvState);
         totalView = findViewById(R.id.tvTotal);
+        for (int id : new int[]{R.id.tvTotal, R.id.tvStable, R.id.tvPre, R.id.tvFailed,
+                R.id.tvCheckedAt, R.id.tvSelectionCount}) {
+            TextView numeric = findViewById(id);
+            if (numeric != null) numeric.setFontFeatureSettings("tnum");
+        }
         stableView = findViewById(R.id.tvStable);
         preView = findViewById(R.id.tvPre);
         failedView = findViewById(R.id.tvFailed);
@@ -169,6 +176,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         allItems.addAll(TrackStore.load(this));
 
         findViewById(R.id.btnExport).setOnClickListener(v -> exportTracking());
+        findViewById(R.id.btnExport).setOnLongClickListener(v -> {
+            try {
+                shareExport(buildExportJson());
+            } catch (Exception error) {
+                toast(getString(R.string.export_failed, messageOf(error)));
+            }
+            return true;
+        });
         findViewById(R.id.btnMenu).setOnClickListener(v -> showMenu());
         findViewById(R.id.btnSearchClose).setOnClickListener(v -> searchInput.setText(""));
         findViewById(R.id.btnEmptyAction).setOnClickListener(v -> pickFile());
@@ -458,6 +473,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             out.flush();
             out.close();
             toast(getString(R.string.export_done, allItems.size()));
+            toast(getString(R.string.share_hint));
         } catch (Exception error) {
             toast(getString(R.string.export_failed, messageOf(error)));
         } finally {
@@ -1388,16 +1404,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         mark.setTextColor(Theme.good);
         mark.setTextSize(15f);
         row.addView(mark);
+        GradientDrawable rowShape = new GradientDrawable();
+        rowShape.setColor(0x00000000);
+        rowShape.setCornerRadius(dp(12));
+        row.setBackground(Ui.ripple(this, rowShape, 12));
         row.setOnClickListener(listener);
-        row.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(0.55f);
-            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
-                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(1f);
-            }
-            return false;
-        });
         return row;
     }
 
@@ -1442,7 +1453,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.11.2\n");
+        sb.append("应用 com.gupdate.app 1.11.3\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -1464,7 +1475,20 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 if (++shown >= 8) break;
             }
         }
-        Ui.message(this, getString(R.string.debug_title), sb.toString());
+        String crash = Crash.latest(this);
+        sb.append("\n上次崩溃 ").append(crash.isEmpty() ? "无" : "有记录").append("\n");
+        if (!crash.isEmpty()) {
+            sb.append(crash.length() > 900 ? crash.substring(0, 900) + "\n…" : crash);
+        }
+        final String text = sb.toString();
+        Ui.confirm(this, getString(R.string.debug_title), text, () -> {
+            ClipboardManager clipboard =
+                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("G-Update 诊断", text));
+                toast("诊断信息已复制到剪贴板");
+            }
+        });
     }
 
     // ------------------------------------------------------------ check settings sheet
@@ -1627,6 +1651,35 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             if (replaced) UpdateChecker.resetBudget();
             updateHeader();
             toast(getString(R.string.saved));
+            if (value.isEmpty()) {
+                quota.setText("当前额度：" + UpdateChecker.rateSummary());
+            } else if (replaced) {
+                quota.setText(R.string.token_checking);
+                quota.setTextColor(Theme.textFaint);
+                worker.execute(() -> {
+                    String summary = null;
+                    String failure = null;
+                    try {
+                        String[] probe = UpdateChecker.probeToken(value);
+                        summary = getString(R.string.token_ok, probe[0],
+                                Integer.parseInt(probe[1]), Integer.parseInt(probe[2]));
+                    } catch (Exception error) {
+                        failure = messageOf(error);
+                    }
+                    final String ok = summary;
+                    final String bad = failure;
+                    main.post(() -> {
+                        if (isFinishing()) return;
+                        if (ok != null) {
+                            quota.setText(ok);
+                            quota.setTextColor(Theme.good);
+                        } else {
+                            quota.setText(getString(R.string.token_bad, bad));
+                            quota.setTextColor(Theme.danger);
+                        }
+                    });
+                });
+            }
         });
     }
 
@@ -2032,16 +2085,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         arrow.setTextSize(18f);
         row.addView(arrow);
 
+        GradientDrawable sheetShape = new GradientDrawable();
+        sheetShape.setColor(0x00000000);
+        sheetShape.setCornerRadius(dp(12));
+        row.setBackground(Ui.ripple(this, sheetShape, 12));
         row.setOnClickListener(listener);
-        row.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(0.55f);
-            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
-                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(1f);
-            }
-            return false;
-        });
         parent.addView(row);
     }
 

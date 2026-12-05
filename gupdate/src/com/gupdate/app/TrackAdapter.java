@@ -114,6 +114,10 @@ final class TrackAdapter extends BaseAdapter {
                 ? convertView
                 : LayoutInflater.from(context).inflate(R.layout.item_track, parent, false);
         final TrackedItem item = items.get(position);
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            // ripple-only foreground: the row's own card background stays untouched
+            view.setForeground(Ui.ripple(context, null, 20));
+        }
 
         TextView iconFallback = view.findViewById(R.id.tvIconFallback);
         ImageView icon = view.findViewById(R.id.ivIcon);
@@ -228,7 +232,7 @@ final class TrackAdapter extends BaseAdapter {
         header.setPadding(dp(2), dp(8), dp(2), dp(6));
         TextView title = new TextView(context);
         title.setText(R.string.asset_section);
-        title.setTextSize(12f);
+        title.setTextSize(12.5f);
         title.setTextColor(Theme.textSecondary);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(
@@ -236,7 +240,7 @@ final class TrackAdapter extends BaseAdapter {
         if (!item.assets.isEmpty()) {
             TextView count = new TextView(context);
             count.setText(context.getString(R.string.asset_count, item.assets.size()));
-            count.setTextSize(10.5f);
+            count.setTextSize(11f);
             count.setTextColor(Theme.textSecondary);
             header.addView(count);
         }
@@ -245,7 +249,7 @@ final class TrackAdapter extends BaseAdapter {
         if (item.assets.isEmpty()) {
             TextView none = new TextView(context);
             none.setText(R.string.no_assets);
-            none.setTextSize(11.5f);
+            none.setTextSize(12f);
             none.setTextColor(Theme.textSecondary);
             none.setBackgroundResource(R.drawable.bg_asset_row);
             none.setPadding(dp(12), dp(11), dp(12), dp(11));
@@ -262,7 +266,7 @@ final class TrackAdapter extends BaseAdapter {
         if (item.assets.size() > limit) {
             TextView more = new TextView(context);
             more.setText(context.getString(R.string.asset_more, item.assets.size() - limit));
-            more.setTextSize(11.5f);
+            more.setTextSize(12f);
             more.setTextColor(Theme.accent);
             more.setGravity(android.view.Gravity.CENTER);
             more.setBackgroundResource(R.drawable.bg_asset_row);
@@ -287,14 +291,15 @@ final class TrackAdapter extends BaseAdapter {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(8), dp(9));
-        row.setBackgroundResource(best ? R.drawable.bg_asset_row_best : R.drawable.bg_asset_row);
+        row.setPadding(dp(10), dp(10), dp(8), dp(10));
+        row.setBackground(Ui.ripple(context, context.getDrawable(
+                best ? R.drawable.bg_asset_row_best : R.drawable.bg_asset_row), 12));
 
         String type = extensionOf(asset.name);
         TextView badge = new TextView(context);
         badge.setText(type);
         badge.setGravity(android.view.Gravity.CENTER);
-        badge.setTextSize(9.5f);
+        badge.setTextSize(10f);
         badge.setTypeface(null, android.graphics.Typeface.BOLD);
         badge.setTextColor(typeColor(type));
         badge.setBackgroundResource(R.drawable.bg_asset_badge);
@@ -310,7 +315,7 @@ final class TrackAdapter extends BaseAdapter {
 
         TextView name = new TextView(context);
         name.setText(asset.name);
-        name.setTextSize(12.5f);
+        name.setTextSize(13.5f);
         name.setTextColor(Theme.textPrimary);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -341,27 +346,18 @@ final class TrackAdapter extends BaseAdapter {
         download.setImageResource(R.drawable.ic_download);
         download.setImageTintList(ColorStateList.valueOf(best ? Theme.good : Theme.accent));
         download.setPadding(dp(8), dp(8), dp(8), dp(8));
-        row.addView(download, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        row.addView(download, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
+        download.setContentDescription("下载 " + asset.name);
         download.setOnClickListener(v -> callback.onDownloadAsset(item, asset));
         row.setOnClickListener(v -> callback.onOpenAsset(item, asset));
-        row.setOnTouchListener((v, event) -> {
-            int action = event.getActionMasked();
-            if (action == android.view.MotionEvent.ACTION_DOWN) {
-                v.setAlpha(0.62f);
-            } else if (action == android.view.MotionEvent.ACTION_UP
-                    || action == android.view.MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(1f);
-            }
-            return false;
-        });
         return row;
     }
 
     private TextView chip(String text, boolean highlight) {
         TextView chip = new TextView(context);
         chip.setText(text);
-        chip.setTextSize(10f);
+        chip.setTextSize(10.5f);
         chip.setTextColor(highlight ? Theme.good : Theme.textSecondary);
         chip.setBackgroundResource(highlight ? R.drawable.bg_chip_green : R.drawable.bg_chip);
         chip.setPadding(dp(7), dp(2), dp(7), dp(2));

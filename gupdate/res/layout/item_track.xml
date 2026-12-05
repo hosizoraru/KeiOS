@@ -76,7 +76,7 @@
                         android:paddingEnd="5dp"
                         android:paddingBottom="1dp"
                         android:textColor="?attr/kAccent"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:visibility="gone" />
 
                     <TextView
@@ -99,33 +99,33 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="?attr/kTextSecondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <ImageView
                 android:id="@+id/btnItemCheck"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:contentDescription="@string/action_check"
-                android:padding="9dp"
+                android:padding="10dp"
                 android:src="@drawable/ic_refresh"
                 android:tint="?attr/kTextSecondary" />
 
             <ImageView
                 android:id="@+id/btnItemMore"
-                android:layout_width="34dp"
-                android:layout_height="38dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:contentDescription="@string/sort_filter"
-                android:padding="7dp"
+                android:padding="10dp"
                 android:src="@drawable/ic_more"
                 android:tint="?attr/kTextSecondary" />
 
             <ImageView
                 android:id="@+id/btnItemExpand"
-                android:layout_width="32dp"
-                android:layout_height="38dp"
-                android:contentDescription="@null"
-                android:padding="6dp"
+                android:layout_width="34dp"
+                android:layout_height="44dp"
+                android:contentDescription="@string/expand_details"
+                android:padding="7dp"
                 android:src="@drawable/ic_chevron"
                 android:tint="?attr/kTextSecondary" />
         </LinearLayout>
@@ -138,7 +138,7 @@
             android:layout_marginTop="6dp"
             android:layout_marginEnd="6dp"
             android:textColor="?attr/kTextSecondary"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
 
         <LinearLayout
             android:id="@+id/details"
@@ -161,7 +161,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:textColor="?attr/kTextPrimary"
-                    android:textSize="13sp" />
+                    android:textSize="13.5sp" />
 
                 <TextView
                     android:id="@+id/tvPublished"
@@ -169,7 +169,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="3dp"
                     android:textColor="?attr/kTextSecondary"
-                    android:textSize="11sp" />
+                    android:textSize="11.5sp" />
 
                 <TextView
                     android:id="@+id/tvBody"
@@ -180,7 +180,7 @@
                     android:lineSpacingExtra="2dp"
                     android:maxLines="8"
                     android:textColor="?attr/kTextSecondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <LinearLayout

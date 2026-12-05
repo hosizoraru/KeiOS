@@ -303,6 +303,21 @@ final class UpdateChecker {
         }
     }
 
+    /**
+     * Validates a token with one cheap request. Returns {login, remaining, limit} so the sheet can
+     * say "Token 有效：@name · 剩余 4,982/5000" instead of saving a typo and finding out later.
+     */
+    static String[] probeToken(String token) throws Exception {
+        Response response = get("https://api.github.com/user", token, "");
+        if (response.code == 401) throw new IOException("401 未授权");
+        if (response.code == 403) throw new IOException("403 被限流");
+        if (response.code != 200) throw new IOException("HTTP " + response.code);
+        JSONObject user = new JSONObject(response.body);
+        int limit = 5000;
+        return new String[]{user.optString("login"), String.valueOf(response.remaining),
+                String.valueOf(limit)};
+    }
+
     private static final class Response {
         final int code;
         final String body;

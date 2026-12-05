@@ -193,4 +193,12 @@
     <string name="perm_denied">权限被拒绝</string>
     <string name="perm_denied_retry">可以再点一次「授权」重试。若系统不再弹窗，说明已被永久拒绝，需要到应用详情页手动开启。</string>
     <string name="perm_denied_forever">这项权限已被永久拒绝，只能到系统设置里手动开启。现在打开应用详情页？</string>
+    <string name="expand_details">展开详情</string>
+    <string name="crash_entry">上次崩溃日志</string>
+    <string name="crash_none">没有记录到崩溃</string>
+    <string name="crash_share">分享崩溃日志</string>
+    <string name="token_checking">正在验证 Token…</string>
+    <string name="token_ok">Token 有效：%1$s · 剩余 %2$d/%3$d</string>
+    <string name="token_bad">Token 无效（%1$s），请检查是否复制完整</string>
+    <string name="share_hint">已保存 · 长按导出图标可直接分享</string>
 </resources>

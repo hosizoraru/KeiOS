@@ -6,7 +6,9 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -26,6 +28,19 @@ import android.widget.TextView;
  * accent colours as the list rows, so nothing falls back to the platform's light Material dialog.
  */
 final class Ui {
+
+    /**
+     * Android's own press ripple, masked to the card radius. The previous feedback was
+     * {@code setAlpha(0.55f)}, which on a dark card reads as the row turning grey.
+     */
+    static Drawable ripple(Context context, Drawable content, float radiusDp) {
+        if (android.os.Build.VERSION.SDK_INT < 21) return content;
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(dp(context, radiusDp));
+        // a null content drawable gives a ripple-only layer, used as a row foreground
+        return new RippleDrawable(ColorStateList.valueOf(Theme.ripple), content, mask);
+    }
 
     static int BG = Theme.card;
     static int STROKE = 0xFF2A2F3A;
@@ -264,7 +279,7 @@ final class Ui {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(activity, 22));
+        shape.setCornerRadius(dp(activity, 20));
         shape.setColor(BG);
         shape.setStroke(dp(activity, 1), STROKE);
         root.setBackground(shape);

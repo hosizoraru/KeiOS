@@ -11,7 +11,7 @@
     <color name="black">#000000</color>
     <color name="danger">#FF8A80</color>
     <color name="bg_light">#F4F5F7</color>
-    <color name="accent_light">#2F6BEA</color>
+    <color name="accent_light">#2563EB</color>
     <color name="text_primary_light">#171A1F</color>
     <color name="text_secondary_light">#5E6672</color>
 </resources>
