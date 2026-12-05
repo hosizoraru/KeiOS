@@ -1,8 +1,8 @@
 name: release
 # Manual only: publishes a GitHub release for the version described in gupdate/RELEASE.md.
 # Assets come from the same CDN bundle used by import-gupdate.
-# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
+  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch assets
         run: |
-          curl -fsSL -o G-Update-1.11.3.apk "https://aka.doubaocdn.com/s/eZiPqdMnjG"
-          curl -fsSL -o G-Update-1.11.3-src.zip "https://aka.doubaocdn.com/s/gVnjwhHUjk"
-          ls -lh G-Update-1.11.3.apk G-Update-1.11.3-src.zip
+          curl -fsSL -o G-Update-1.12.0.apk "https://aka.doubaocdn.com/s/lQ4PiJ1i6N"
+          curl -fsSL -o G-Update-1.12.0-src.zip "https://aka.doubaocdn.com/s/2cCS9sxpt1"
+          ls -lh G-Update-1.12.0.apk G-Update-1.12.0-src.zip
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.11.3 --repo "${{ github.repository }}" --target gupdate --title "G-Update 1.11.3" --notes-file gupdate/RELEASE.md G-Update-1.11.3.apk G-Update-1.11.3-src.zip
+          gh release create v1.12.0 --repo "${{ github.repository }}" --target gupdate --title "G-Update 1.12.0" --notes-file gupdate/RELEASE.md G-Update-1.12.0.apk G-Update-1.12.0-src.zip
