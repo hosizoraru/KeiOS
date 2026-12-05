@@ -128,12 +128,7 @@ public final class StarListActivity extends Activity {
 
         adapter = new StarAdapter();
         list.setAdapter(adapter);
-        final int headers = list.getHeaderViewsCount();
-        list.setOnItemClickListener((parent, view, position, id) -> {
-            int index = position - headers;
-            if (index < 0 || index >= visible.size()) return;
-            toggle(visible.get(index));
-        });
+        // 行自己处理点击（见 getView），列表不再挂 item-click，避免切换两次。
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -902,6 +897,10 @@ public final class StarListActivity extends Activity {
             wrapper.setOrientation(LinearLayout.VERTICAL);
             wrapper.setPadding(0, 0, 0, dp(8));
             wrapper.addView(card);
+            wrapper.setBackgroundResource(R.drawable.bg_card);
+            wrapper.setForeground(Ui.ripple(StarListActivity.this, null, 10));
+            wrapper.setClickable(true);
+            wrapper.setOnClickListener(v -> toggle(candidate));
             wrapper.setOnLongClickListener(v -> {
                 toggleIgnore(candidate);
                 return true;
