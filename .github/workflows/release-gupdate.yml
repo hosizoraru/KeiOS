@@ -1,6 +1,6 @@
 name: release
-# Publishes a GitHub release for the version described in gupdate/. Assets are pulled from the
-# same CDN bundle used by import-gupdate.
+# Publishes a GitHub release for the version described in gupdate/. Assets come from the same CDN
+# bundle used by import-gupdate; notes come from gupdate/RELEASE.md.
 on:
   push:
     branches: [gupdate]
@@ -12,29 +12,14 @@ jobs:
     if: "!contains(github.event.head_commit.message, '[skip-release]')"
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Fetch assets
         run: |
           curl -fsSL -o G-Update-1.10.6.apk "https://aka.doubaocdn.com/s/YkcxoErv0W"
           curl -fsSL -o G-Update-1.10.6-src.zip "https://aka.doubaocdn.com/s/oV8vUzYPbH"
-          ls -lh *.apk *.zip
+          ls -lh G-Update-1.10.6.apk G-Update-1.10.6-src.zip
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.10.6 \
-            --repo "${{ github.repository }}" \
-            --target gupdate \
-            --title "G-Update 1.10.6" \
-            G-Update-1.10.6.apk G-Update-1.10.6-src.zip \
-            --notes "只做 GitHub 版本检测的精简版，零第三方依赖，自建 aapt2/javac/d8 构建链。
-
-## 1.10.6
-- 弹层不再用 Dialog 窗口，改成活动窗口内的覆盖层，卡片底色铺到屏幕物理底部
-- 遮罩改为层内 scrim，点空白处关闭，进出场 160/180 ms
-- 导航条图标明暗跟随主题
-
-## 已知问题
-- 日期后缀型 tag（如 v2.6.0-20240101）会永久报可更新
-- 界面无真机验证
-
-签名证书 SHA-256: 2a546009dd276cc2433bc6859332e01ae72cffa718ba40a366cddeeb149cebd5"
+          gh release create v1.10.6 --repo "${{ github.repository }}" --target gupdate --title "G-Update 1.10.6" --notes-file gupdate/RELEASE.md G-Update-1.10.6.apk G-Update-1.10.6-src.zip
