@@ -1,7 +1,8 @@
 name: import-gupdate
-# Temporary push trigger to import the 1.11.3 bundle; reverted right after.
+# Manual only. Runs of this workflow re-import a prebuilt source bundle into gupdate/.
+# It never triggers on push, so ordinary commits to this branch cannot overwrite the source tree
+# with a stale bundle.
 on:
-  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -23,5 +24,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source 1.11.3" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source [skip-import]" || echo nothing-to-commit
           git push
