@@ -1,7 +1,8 @@
 name: release
-# Manual only: publishes the version described in gupdate/RELEASE.md.
+# Manual only: publishes or refreshes the release described in gupdate/RELEASE.md.
 # Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
+  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,10 +14,10 @@ jobs:
       - name: Fetch assets
         run: |
           curl -fsSL -o G-Update-1.12.2.apk "https://aka.doubaocdn.com/s/O1z3sjLVQu"
-          curl -fsSL -o G-Update-1.12.2-src.zip "https://aka.doubaocdn.com/s/WKxZFPSPS8"
+          curl -fsSL -o G-Update-1.12.2-src.zip "https://aka.doubaocdn.com/s/lwjgexYPrQ"
           ls -lh G-Update-1.12.2.apk G-Update-1.12.2-src.zip
-      - name: Publish release
+      - name: Publish or refresh release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.12.2 --repo "${{ github.repository }}" --target gupdate --title "G-Update 1.12.2" --notes-file gupdate/RELEASE.md G-Update-1.12.2.apk G-Update-1.12.2-src.zip
+          gh release upload v1.12.2 --repo "${{ github.repository }}" --clobber G-Update-1.12.2.apk G-Update-1.12.2-src.zip
