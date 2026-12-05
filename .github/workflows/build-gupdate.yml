@@ -33,6 +33,7 @@ jobs:
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           BT="$(echo "$SDK"/build-tools/*)"
           ln -s "$BT" "$SDK/android-15"
+          ln -s "$SDK/platforms/android-35" "$SDK/android-35"
           export ANDROID_SDK_ROOT="$SDK"
           echo "== tests"
           cd gupdate
