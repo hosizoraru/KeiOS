@@ -333,14 +333,14 @@ public final class StarListActivity extends Activity {
     }
 
     private View buildActionRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(2));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), dp(10), dp(14), dp(2));
 
-        // Two actions worth a real button, everything else folded into the dots: six small links
-        // in a row were both hard to hit and hard to read.
-        row.addView(pillButton("选推荐", Theme.good, v -> {
+        // 默认不勾选任何项目；批量动作只留"选推荐"，其余都是清理类，单独一行且降低视觉权重。
+        LinearLayout primary = new LinearLayout(this);
+        primary.setOrientation(LinearLayout.HORIZONTAL);
+        primary.addView(pillButton("选推荐", Theme.good, v -> {
             for (StarCandidate candidate : all) {
                 if (!candidate.tracked && !isIgnored(candidate)
                         && candidate.quality == StarCandidate.Q_APP) {
@@ -350,46 +350,35 @@ public final class StarListActivity extends Activity {
             refreshChips();
             renderList();
         }), weight());
+        primary.addView(pillButton("验证 APK", Theme.accent, v -> verifySelected()), weight());
+        col.addView(primary);
 
-        row.addView(pillButton("验证 APK", Theme.accent, v -> verifySelected()), weight());
-
-        TextView more = new TextView(this);
-        more.setText("\u22ef");
-        more.setTextSize(18);
-        more.setGravity(Gravity.CENTER);
-        more.setTextColor(Theme.textSecondary);
-        more.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
-        more.setMinHeight(dp(46));
-        more.setOnClickListener(v -> showMoreActions());
-        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(dp(52), dp(46));
-        row.addView(more, moreParams);
-        return row;
-    }
-
-    private void showMoreActions() {
-        Ui.list(this, "更多操作", new String[]{"全选当前列表", "清空选择", "恢复忽略"}, -1, index -> {
-            if (index == 0) {
-                for (StarCandidate candidate : visible) {
-                    if (!candidate.tracked) candidate.selected = true;
-                }
-            } else if (index == 1) {
-                for (StarCandidate candidate : all) candidate.selected = false;
-            } else {
-                if (settings.starIgnored.isEmpty()) {
-                    toast("没有被忽略的仓库");
-                    return;
-                }
-                int size = settings.starIgnored.size();
-                settings.starIgnored.clear();
-                settings.save(this);
-                toast("已恢复 " + size + " 个仓库");
-            }
+        LinearLayout secondary = new LinearLayout(this);
+        secondary.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gap.topMargin = dp(8);
+        secondary.setLayoutParams(gap);
+        secondary.addView(pillButton("清空选择", Theme.textSecondary, v -> {
+            for (StarCandidate candidate : all) candidate.selected = false;
             refreshChips();
             renderList();
-        });
+        }), weight());
+        secondary.addView(pillButton("恢复忽略", Theme.textSecondary, v -> {
+            if (settings.starIgnored.isEmpty()) {
+                toast("没有被忽略的项目");
+                return;
+            }
+            settings.starIgnored.clear();
+            settings.save(this);
+            toast("已恢复忽略");
+            refreshChips();
+            renderList();
+        }), weight());
+        col.addView(secondary);
+        return col;
     }
 
-    /** Full-width-ish action pill: real background and 40dp height, not a bare text link. */
     private TextView pillButton(String text, int color, View.OnClickListener listener) {
         TextView button = new TextView(this);
         button.setText(text);
@@ -651,9 +640,6 @@ public final class StarListActivity extends Activity {
         for (StarCandidate candidate : all) {
             candidate.tracked = trackedKeys.contains(candidate.fullName().toLowerCase(Locale.ROOT));
             if (!candidate.tracked) importable++;
-            if (!candidate.tracked && candidate.quality == StarCandidate.Q_APP) {
-                candidate.selected = true;
-            }
         }
         int apps = countQuality(StarCandidate.Q_APP);
         int maybe = countQuality(StarCandidate.Q_MAYBE);
@@ -662,7 +648,7 @@ public final class StarListActivity extends Activity {
                 + " · 非 App " + other + " · 已追踪 " + (all.size() - importable)
                 + (apps == 0
                 ? "。没识别出 App，点「待确认」或用搜索找具体仓库。"
-                : "。默认只列出 App，其余点上面的类型查看。"));
+                : "。默认只列出 App，勾选要导入的再点底部导入。"));
         refreshChips();
         renderList();
     }
