@@ -1,12 +1,8 @@
-## 1.12.5
+## 1.12.6
 
-审查后的一轮清理，界面不动。
-
-- 单项目通知 id 改为持久分配（原 `39000 + hash % 400` 在 50 个项目时约 95% 会碰撞、互相覆盖）。
-- 下载完成广播改回 `RECEIVER_NOT_EXPORTED`，避免任意应用伪造广播触发安装流程。
-- `HttpCache` / `TrackStore` / `Settings` 里五处被吞掉的异常写入 `errors.log`，调试页可见。
-- 删除 `StarListActivity.action()` / `actionParams()`、三个未引用 drawable、三条未引用字符串。
-- `build.sh` 支持 `JAVA_HOME` / `ANDROID_SDK_ROOT` / `GUPDATE_KS_PASS` 环境变量与 `GUPDATE_UNSIGNED=1`，产物名从 manifest 读版本号。
-- 新增 `test/`（24 条断言：版本等价 + StarList 分类器）与 `build-gupdate.yml` CI。
+- 检测改为「Atom 先行」：订阅里最新 tag 和缓存一致时不发 API 请求，只有真的发了新版才花一次额度。30 个仓库日常刷新从 30 次请求降到接近 0。
+- Atom 连续失败会停用 10 分钟，避免 github.com 不通时每个条目都等超时。
+- 安装前读一次下载好的 APK：minSdk 高于本机、签名与已装版本不一致、包名与绑定不一致，三种情况都提前说明原因，不再只给你一句「应用未安装」。
+- 统计卡「失败 N」可点，直接筛到失败项；主菜单新增「重试失败项」，只重跑失败的条目。
 
 签名证书未变，可直接覆盖安装。

@@ -4,7 +4,7 @@
 
 从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 180 KB。
 
-- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.5
+- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.6
 - 与 KeiOS 导出文件双向互通：`keios-github-tracks-yyMMdd-HHmm.json`
 
 ## 功能
@@ -48,7 +48,7 @@ bash test/run.sh
 
 ## 已知问题
 
-- Atom 兜底期间拿不到预发布标记、安装包附件与变更说明，项目只靠 prerelease 发版时会被当成稳定版判断。
+- 无 token 且 API 额度耗尽时只剩 Atom：标签和日期准，附件、变更说明、预发布标记缺失，行内会标注「Atom 兜底」。
 - 私有仓库的安装包下载成问题：DownloadManager 带不了 `Authorization`，这类资产会 404。
 - 绑定「已安装应用」依赖 `QUERY_ALL_PACKAGES`；上架 Google Play 会被重点审核。
 - 界面与交互没有自动化验证（构建机无设备），浅色模式风险最高。

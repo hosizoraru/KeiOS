@@ -103,8 +103,21 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private Settings settings;
     private final List<TrackedItem> allItems = new ArrayList<>();
     private final Set<String> expanded = new HashSet<>();
-    /** DownloadManager id → display name, so a finished download can prompt the installer. */
-    private final Map<Long, String> pendingDownloads = new LinkedHashMap<>();
+    /** DownloadManager id → what we asked for, so a finished download can be checked and installed. */
+    private final Map<Long, Pending> pendingDownloads = new LinkedHashMap<>();
+
+    /** One in-flight download: what to call it, and which entry/asset it belongs to. */
+    private static final class Pending {
+        final String label;
+        final TrackedItem item;
+        final TrackedItem.Asset asset;
+
+        Pending(String label, TrackedItem item, TrackedItem.Asset asset) {
+            this.label = label;
+            this.item = item;
+            this.asset = asset;
+        }
+    }
     private android.content.BroadcastReceiver downloadReceiver;
     private String focusId = "";
     /** Kept so a download can resume by itself after the install or storage prompt. */
@@ -114,6 +127,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private int sortMode = SORT_RECENT;
     private boolean orderAsc = false;
     private int filterMode = FILTER_ALL;
+    /** Failed entries in the last run; drives the "retry failed" row and the clickable stat cell. */
+    private int failedCount = 0;
     private String query = "";
     private boolean checking;
     private boolean pulling;
@@ -196,6 +211,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         });
         filterChipView.setOnClickListener(v -> {
             filterMode = FILTER_ALL;
+            settings.filterMode = filterMode;
+            settings.save(this);
+            applyFilter();
+            updateHeader();
+        });
+        // The "失败 N" cell is the natural way into the failed subset: 10 failures mixed into 30
+        // rows are impossible to locate by scrolling.
+        failedView.setOnClickListener(v -> {
+            if (failedCount == 0) {
+                toast("这次没有失败项");
+                return;
+            }
+            filterMode = FILTER_FAILED;
             settings.filterMode = filterMode;
             settings.save(this);
             applyFilter();
@@ -1129,10 +1157,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         int stableLatest = 0;
         int preTotal = 0;
         int preLatest = 0;
-        int failed = 0;
+        failedCount = 0;
 
         for (TrackedItem item : allItems) {
-            if (!item.error.isEmpty()) failed++;
+            if (!item.error.isEmpty()) failedCount++;
             if (!item.supported() || item.latestTag.isEmpty()) continue;
             String installed = installedVersion(item.packageName);
             boolean latest = !installed.isEmpty()
@@ -1149,7 +1177,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         totalView.setText(String.valueOf(allItems.size()));
         stableView.setText(getString(R.string.stat_stable, stableLatest, stableTotal));
         preView.setText(getString(R.string.stat_pre, preLatest, preTotal));
-        failedView.setText(getString(R.string.stat_failed, failed));
+        failedView.setText(getString(R.string.stat_failed, failedCount));
+        failedView.setAlpha(failedCount > 0 ? 1f : 0.6f);
 
         if (filterMode == FILTER_ALL) {
             filterChipView.setVisibility(View.GONE);
@@ -1250,6 +1279,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return 1;
     }
 
+    /** Re-runs only the entries that failed last time, instead of all of them. */
+    private void retryFailed() {
+        List<TrackedItem> targets = new ArrayList<>();
+        for (TrackedItem item : allItems) {
+            if (!item.error.isEmpty() && item.supported()) targets.add(item);
+        }
+        if (targets.isEmpty()) {
+            toast("没有需要重试的条目");
+            return;
+        }
+        startCheck(targets, false);
+    }
+
     private void showSortDialog() {
         String[] labels = {
                 getString(R.string.sort_recent),
@@ -1345,6 +1387,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             dismissSheet();
             showFilterDialog();
         });
+        if (failedCount > 0) {
+            addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
+                    getString(R.string.menu_retry_failed_count, failedCount), v -> {
+                        dismissSheet();
+                        retryFailed();
+                    });
+        }
         addSheetRow(body, R.drawable.ic_clock, R.string.menu_history, "最近 30 次", v -> {
             dismissSheet();
             showHistory();
@@ -1453,7 +1502,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.5\n");
+        sb.append("应用 com.gupdate.app 1.12.6\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2319,7 +2368,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             openUrl(asset.url);
             return;
         }
-        pendingDownloads.put(id, item.displayName());
+        pendingDownloads.put(id,
+                new Pending(item.displayName() + " · " + Format.size(asset.size), item, asset));
         toast("已加入下载，完成后会提示安装");
     }
 
@@ -2351,19 +2401,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 }
                 long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
                         DownloadHelper.NOT_OURS);
-                if (!pendingDownloads.containsKey(id)) return;
-                final String label = pendingDownloads.remove(id);
+                final Pending pending = pendingDownloads.remove(id);
+                if (pending == null) return;
                 if (!DownloadHelper.isFinished(MainActivity.this, id)) {
-                    toast("下载失败：" + label);
+                    toast("下载失败：" + pending.label);
                     return;
                 }
-                Ui.confirm(MainActivity.this, "下载完成",
-                        (label == null ? "安装包" : label) + " 已下载，现在安装？",
-                        () -> {
-                            if (!DownloadHelper.install(MainActivity.this, id)) {
-                                toast("无法启动安装器，请到下载目录手动安装");
-                            }
-                        });
+                offerInstall(pending, id);
             }
         };
         android.content.IntentFilter filter =
@@ -2377,11 +2421,64 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         if (sticky != null) {
             long id = sticky.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
                     DownloadHelper.NOT_OURS);
-            if (pendingDownloads.containsKey(id)) {
-                pendingDownloads.remove(id);
-                DownloadHelper.install(this, id);
+            Pending pending = pendingDownloads.remove(id);
+            if (pending != null) {
+                offerInstall(pending, id);
             }
         }
+    }
+
+    /**
+     * The three ways an install dies without an explanation are decided here, before the installer
+     * is even opened: the file is not the app we bound, it was signed with another key, or it wants
+     * a newer Android than this phone runs. All three are readable from the downloaded file.
+     */
+    private void offerInstall(final Pending pending, final long downloadId) {
+        final DownloadHelper.ApkInfo apk = DownloadHelper.inspectDownload(this,
+                pending.asset == null ? "" : pending.asset.name);
+        if (apk != null) {
+            if (apk.minSdk > Build.VERSION.SDK_INT) {
+                Ui.message(this, "装不上：版本要求更高",
+                        (pending.label == null ? "这个安装包" : pending.label)
+                                + " 要求 Android API " + apk.minSdk
+                                + "，本机是 API " + Build.VERSION.SDK_INT + "。\n\n"
+                                + "这不是签名或下载的问题，系统会直接拒绝。可以到仓库里找兼容旧系统的"
+                                + "安装包，或者等作者下调 minSdk。");
+                return;
+            }
+            String bound = pending.item == null || pending.item.packageName == null
+                    ? "" : pending.item.packageName.trim();
+            if (!apk.packageName.isEmpty() && !bound.isEmpty() && !bound.equals(apk.packageName)) {
+                Ui.confirm(this, "安装包和绑定不一致",
+                        "下载的安装包其实是 " + apk.packageName + "，你给这条绑定的是 " + bound
+                                + "。\n\n装下去会变成一个单独的 App，不会更新你原来那个。确定继续？",
+                        () -> fireInstaller(pending.label, downloadId));
+                return;
+            }
+            String target = bound.isEmpty() ? apk.packageName : bound;
+            DownloadHelper.ApkInfo installed = DownloadHelper.inspectInstalled(this, target);
+            if (installed != null && !installed.signers.isEmpty()
+                    && !DownloadHelper.sameSigner(installed, apk)) {
+                Ui.message(this, "装不上：签名不一致",
+                        "本机 " + target + " 的证书是 " + installed.signerShort()
+                                + "…，这个安装包是 " + apk.signerShort() + "…。\n\n"
+                                + "Android 不允许用不同证书覆盖安装，会直接报「应用未安装」。"
+                                + "想装只能先卸载旧版本，但那会清掉这个 App 的数据——"
+                                + "所以更可能是作者换了签名，值得先去仓库确认一下。");
+                return;
+            }
+        }
+        fireInstaller(pending.label, downloadId);
+    }
+
+    private void fireInstaller(String label, long downloadId) {
+        Ui.confirm(this, "下载完成",
+                (label == null ? "安装包" : label) + " 已下载，现在安装？",
+                () -> {
+                    if (!DownloadHelper.install(MainActivity.this, downloadId)) {
+                        toast("无法启动安装器，请到下载目录手动安装");
+                    }
+                });
     }
 
     // ------------------------------------------------------------ helpers

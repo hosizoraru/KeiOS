@@ -47,12 +47,16 @@ final class UpdateChecker {
 
     private static final int PARALLELISM = 4;
     private static final String API = "https://api.github.com";
+    /** How long to stop trying releases.atom after github.com refused to answer at all. */
+    private static final long ATOM_BLOCK_MS = 10L * 60L * 1000L;
 
     /** Last values GitHub reported; -1 means "no response seen yet". */
     private static volatile int rateRemaining = -1;
     private static volatile long rateResetAt = 0L;
     /** While this is in the future there is no point asking the API again in this session. */
     private static volatile long exhaustedUntil = 0L;
+    /** While this is in the future releases.atom is treated as unreachable for this session. */
+    private static volatile long atomBlockedUntil = 0L;
 
     private UpdateChecker() {
     }
@@ -167,39 +171,65 @@ final class UpdateChecker {
     }
 
     /**
-     * API first. If the hourly quota is gone, the same entry is retried over releases.atom, which
-     * needs no credentials: we lose assets and release notes but still learn the tag and date.
+     * Change detection starts from the repo's {@code releases.atom} feed, which costs no API quota.
+     *
+     * <p>Why: without a token GitHub allows 60 API requests per hour, so thirty tracked repos cannot
+     * even be checked once, and every check that returns 304 still counts. Atom gives us the newest
+     * tag for free; when that tag equals the newest tag in the cached API response, the cached detail
+     * (assets, notes, prerelease flags) is still accurate and no API call is needed at all. Only a
+     * repository that actually published something spends a request.
+     *
+     * <p>When the quota really is gone, Atom alone is used as before: the tag and date are correct,
+     * assets and release notes are missing, and the row says so.
      */
     private static void checkItem(Context context, TrackedItem item, String token,
                                   Settings settings) throws Exception {
         item.error = "";
         item.atomFallback = false;
-        boolean apiWorked = true;
-        if (System.currentTimeMillis() < exhaustedUntil) {
-            // quota already gone a moment ago; go straight to Atom instead of 28 doomed requests
-            apiWorked = false;
-            checkAtom(item);
-            item.atomFallback = true;
-            if (item.latestTag.isEmpty()) throw new IOException("GitHub 额度已用尽");
-            return;
-        }
-        try {
-            checkRelease(context, item, token, settings);
-        } catch (RateLimitedException limited) {
-            apiWorked = false;
-            checkAtom(item);
-            item.atomFallback = true;
-            if (item.latestTag.isEmpty()) {
-                throw new IOException(limited.getMessage() == null
-                        ? "限流且订阅无可读条目" : limited.getMessage());
+
+        AtomEntry atom = fetchAtom(item);
+        boolean reusedCache = false;
+        if (atom != null && !atom.tag.isEmpty()) {
+            String cached = HttpCache.body(context, item.repoKey());
+            if (!cached.isEmpty() && atom.tag.equals(newestTagOf(cached))
+                    && applyReleases(item, cached, settings)) {
+                reusedCache = true;
             }
         }
-        if (apiWorked && item.checkActionsUpdates && token != null && !token.isEmpty()) {
+
+        if (!reusedCache) {
+            boolean atomOnly = false;
+            if (System.currentTimeMillis() < exhaustedUntil) {
+                // quota already gone a moment ago; do not fire 28 doomed requests
+                atomOnly = true;
+            } else {
+                try {
+                    checkRelease(context, item, token, settings);
+                } catch (RateLimitedException limited) {
+                    atomOnly = true;
+                    if (atom == null) atom = fetchAtom(item);
+                    if (atom == null || atom.tag.isEmpty()) {
+                        throw new IOException(limited.getMessage() == null
+                                ? "限流且订阅无可读条目" : limited.getMessage());
+                    }
+                }
+            }
+            if (atomOnly) {
+                if (atom == null) atom = fetchAtom(item);
+                if (atom == null || atom.tag.isEmpty()) throw new IOException("GitHub 额度已用尽");
+                applyAtom(item, atom);
+                item.atomFallback = true;
+            }
+        }
+
+        if (item.checkActionsUpdates && token != null && !token.isEmpty()) {
             // Without a token the hourly quota is 60; one extra request per entry would eat it.
             try {
                 checkActions(item, token);
             } catch (RateLimitedException ignored) {
                 // the release itself is already known; Actions detail is optional
+            } catch (Exception ignored) {
+                // a broken Actions response must not turn a good release check into a failure
             }
         }
     }
@@ -209,6 +239,7 @@ final class UpdateChecker {
         String url = API + "/repos/" + item.owner + "/" + item.repo + "/releases?per_page=10";
         String key = item.repoKey();
         Response response = get(url, token, HttpCache.etag(context, key));
+        boolean fromCache = false;
         if (response.code == 304) {
             String cached = HttpCache.body(context, key);
             if (cached.isEmpty()) {
@@ -216,66 +247,97 @@ final class UpdateChecker {
                 response = get(url, token, "");
             } else {
                 response = new Response(200, cached, response.remaining, response.resetAt, "");
+                fromCache = true;
             }
         }
         if (response.code == 404) {
             throw new IOException("仓库不存在或没有权限");
         }
-        if (response.code == 200) {
-            JSONArray releases;
-            try {
-                releases = new JSONArray(response.body);
-            } catch (org.json.JSONException broken) {
-                // A cached body that no longer parses would fail this entry forever; drop it so
-                // the next run asks for a full response again.
-                HttpCache.remove(context, key);
-                throw new IOException("Release 数据解析失败，已清缓存");
-            }
-            JSONObject picked = null;
-            JSONObject fallback = null;
-            JSONObject pre = null;
-            for (int i = 0; i < releases.length(); i++) {
-                JSONObject release = releases.optJSONObject(i);
-                if (release == null || release.optBoolean("draft")) {
-                    continue;
-                }
-                if (fallback == null) {
-                    fallback = release;
-                }
-                if (release.optBoolean("prerelease")) {
-                    if (pre == null) pre = release;
-                } else if (picked == null) {
-                    picked = release;
-                }
-            }
-            if (settings.prereleaseAll && pre != null) {
-                item.latestPreTag = pre.optString("tag_name", "");
-                item.latestPreUrl = pre.optString("html_url", "");
-            } else {
-                item.latestPreTag = "";
-                item.latestPreUrl = "";
-            }
-            if (picked == null) {
-                picked = fallback;
-            }
-            if (picked == null) {
-                item.latestTag = "";
-                item.latestUrl = "";
-                item.latestPublishedDate = "";
-                item.latestBody = "";
-                item.assets = new ArrayList<>();
-                return;
-            }
-            item.latestTag = picked.optString("tag_name", "");
-            item.latestUrl = picked.optString("html_url", "");
-            item.latestPublishedDate = dateOf(picked.optString("published_at", ""));
-            item.latestBody = trimBody(picked.optString("body", ""));
-            item.assets = readAssets(picked.optJSONArray("assets"), settings.aggressiveFilter);
+        if (response.code != 200) {
+            throw new IOException("HTTP " + response.code);
+        }
+        if (!applyReleases(item, response.body, settings)) {
+            // A cached body that no longer parses would fail this entry forever; drop it so the
+            // next run asks for a full response again.
+            HttpCache.remove(context, key);
+            throw new IOException("Release 数据解析失败，已清缓存");
+        }
+        if (!fromCache && response.etag != null && !response.etag.isEmpty()) {
             HttpCache.put(context, key, response.etag, response.body);
             HttpCache.save(context);
-            return;
         }
-        throw new IOException("HTTP " + response.code);
+    }
+
+    /**
+     * Turns a {@code /releases} response into the item's latest fields. Shared by the fresh, the
+     * 304 and the "Atom says nothing changed, reuse the cache" paths so all three agree.
+     */
+    private static boolean applyReleases(TrackedItem item, String json, Settings settings) {
+        if (json == null || json.trim().isEmpty()) return false;
+        JSONArray releases;
+        try {
+            releases = new JSONArray(json);
+        } catch (org.json.JSONException broken) {
+            return false;
+        }
+        JSONObject picked = null;
+        JSONObject fallback = null;
+        JSONObject pre = null;
+        for (int i = 0; i < releases.length(); i++) {
+            JSONObject release = releases.optJSONObject(i);
+            if (release == null || release.optBoolean("draft")) {
+                continue;
+            }
+            if (fallback == null) {
+                fallback = release;
+            }
+            if (release.optBoolean("prerelease")) {
+                if (pre == null) pre = release;
+            } else if (picked == null) {
+                picked = release;
+            }
+        }
+        if (settings != null && settings.prereleaseAll && pre != null) {
+            item.latestPreTag = pre.optString("tag_name", "");
+            item.latestPreUrl = pre.optString("html_url", "");
+        } else {
+            item.latestPreTag = "";
+            item.latestPreUrl = "";
+        }
+        if (picked == null) {
+            picked = fallback;
+        }
+        if (picked == null) {
+            item.latestTag = "";
+            item.latestUrl = "";
+            item.latestPublishedDate = "";
+            item.latestBody = "";
+            item.assets = new ArrayList<>();
+            return true;
+        }
+        item.latestTag = picked.optString("tag_name", "");
+        item.latestUrl = picked.optString("html_url", "");
+        item.latestPublishedDate = dateOf(picked.optString("published_at", ""));
+        item.latestBody = trimBody(picked.optString("body", ""));
+        item.assets = readAssets(picked.optJSONArray("assets"),
+                settings != null && settings.aggressiveFilter);
+        return true;
+    }
+
+    /** Newest tag inside a cached {@code /releases} body, drafts skipped; "" when unusable. */
+    private static String newestTagOf(String json) {
+        try {
+            JSONArray releases = new JSONArray(json);
+            for (int i = 0; i < releases.length(); i++) {
+                JSONObject release = releases.optJSONObject(i);
+                if (release == null || release.optBoolean("draft")) continue;
+                String tag = release.optString("tag_name", "");
+                if (!tag.isEmpty()) return tag;
+            }
+        } catch (Exception ignored) {
+            // fall through: caller treats "" as "cannot compare, ask the API"
+        }
+        return "";
     }
 
     private static void checkActions(TrackedItem item, String token) throws Exception {
@@ -462,39 +524,59 @@ final class UpdateChecker {
         return false;
     }
 
-    private static void checkAtom(TrackedItem item) throws Exception {
+    /** What the Atom feed tells us about the newest entry; no assets, no notes, no pre flag. */
+    private static final class AtomEntry {
+        String tag = "";
+        String url = "";
+        String date = "";
+    }
+
+    /**
+     * Reads the newest entry of {@code releases.atom}. Returns null when the feed is unreachable or
+     * unparsable — the caller then simply asks the API, exactly like before.
+     */
+    private static AtomEntry fetchAtom(TrackedItem item) {
+        if (System.currentTimeMillis() < atomBlockedUntil) return null;
         String url = "https://github.com/" + item.owner + "/" + item.repo + "/releases.atom";
-        Response response = get(url, "", "", "application/atom+xml");
-        if (response.code == 404) {
-            throw new IOException("仓库不存在或没有权限");
-        }
-        if (response.code != 200) {
-            if (response.code == 403 || response.code == 429) {
-                throw new IOException("访问被限流");
+        try {
+            Response response = get(url, "", "", "application/atom+xml");
+            if (response.code != 200) {
+                if (response.code == 404) {
+                    // A missing feed is a real answer (no releases); do not retry it every run.
+                    return new AtomEntry();
+                }
+                throw new IOException("HTTP " + response.code);
             }
-            throw new IOException("HTTP " + response.code);
+            atomBlockedUntil = 0L;
+            String xml = response.body;
+            int start = xml.indexOf("<entry>");
+            if (start < 0) return new AtomEntry();
+            int end = xml.indexOf("</entry>", start);
+            String entry = end > start ? xml.substring(start, end) : xml.substring(start);
+            AtomEntry parsed = new AtomEntry();
+            String tag = match(entry, "<title>(.*?)</title>");
+            String href = match(entry, "href=\"([^\"]+)\"");
+            String updated = match(entry, "<updated>(.*?)</updated>");
+            parsed.tag = tag == null ? "" : unescape(tag.trim());
+            parsed.url = href == null ? "" : href.trim();
+            parsed.date = dateOf(updated == null ? "" : updated.trim());
+            return parsed;
+        } catch (Exception ignored) {
+            // github.com unreachable (proxy, no DNS, captive portal): stop paying the timeout on
+            // every single item and go straight to the API for the next few minutes.
+            atomBlockedUntil = System.currentTimeMillis() + ATOM_BLOCK_MS;
+            return null;
         }
-        String xml = response.body;
-        int start = xml.indexOf("<entry>");
-        if (start < 0) {
-            item.latestTag = "";
-            item.latestUrl = "";
-            item.latestPublishedDate = "";
-            item.latestBody = "";
-            item.assets = new ArrayList<>();
-            return;
-        }
-        int end = xml.indexOf("</entry>", start);
-        String entry = end > start ? xml.substring(start, end) : xml.substring(start);
-        String tag = match(entry, "<title>(.*?)</title>");
-        String href = match(entry, "href=\"([^\"]+)\"");
-        String updated = match(entry, "<updated>(.*?)</updated>");
-        item.latestTag = tag == null ? "" : unescape(tag.trim());
-        item.latestUrl = href == null ? "" : href.trim();
-        item.latestPublishedDate = dateOf(updated == null ? "" : updated.trim());
+    }
+
+    private static void applyAtom(TrackedItem item, AtomEntry atom) {
+        item.latestTag = atom.tag;
+        item.latestUrl = atom.url;
+        item.latestPublishedDate = atom.date;
         item.latestBody = "";
         item.assets = new ArrayList<>();
         item.latestPreTag = "";
+        item.latestPreUrl = "";
     }
 
     private static String match(String text, String pattern) {

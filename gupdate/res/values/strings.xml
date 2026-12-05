@@ -63,6 +63,8 @@
     <string name="menu_sort">排序</string>
     <string name="menu_order">顺序</string>
     <string name="menu_filter">过滤</string>
+    <string name="menu_retry_failed">重试失败项</string>
+    <string name="menu_retry_failed_count">%1$d 项，只重跑这些</string>
     <string name="menu_check_settings">检查与下载</string>
     <string name="menu_fetch_mode">GitHub Token</string>
     <string name="menu_history">检测历史</string>
