@@ -1614,7 +1614,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.11\n");
+        sb.append("应用 com.gupdate.app 1.12.12\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2056,8 +2056,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private void showAddSheet(String prefill) {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-
-        body.addView(sectionLabel(R.string.add_link_title));
 
         final EditText input = new EditText(this);
         input.setSingleLine(true);
