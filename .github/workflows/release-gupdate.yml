@@ -2,25 +2,8 @@ name: release
 on:
   push:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag
-        required: false
-        default: v1.12.5
-      apk_url:
-        description: Signed APK URL
-        required: false
-        default: https://aka.doubaocdn.com/s/UegPDQ1XFZ
-      src_url:
-        description: Source zip URL
-        required: false
-        default: https://aka.doubaocdn.com/s/bfdTSVCjRJ
 permissions:
   contents: write
-env:
-  TAG: ${{ inputs.tag || 'v1.12.5' }}
-  APK_URL: ${{ inputs.apk_url || 'https://aka.doubaocdn.com/s/UegPDQ1XFZ' }}
-  SRC_URL: ${{ inputs.src_url || 'https://aka.doubaocdn.com/s/bfdTSVCjRJ' }}
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -30,16 +13,13 @@ jobs:
           ref: gupdate
       - name: Fetch assets
         run: |
-          VER="${TAG#v}"
-          echo "publishing $TAG"
-          curl -fsSL -o "G-Update-${VER}.apk" "$APK_URL"
-          curl -fsSL -o "G-Update-${VER}-src.zip" "$SRC_URL"
-          ls -lh "G-Update-${VER}.apk" "G-Update-${VER}-src.zip"
+          curl -fsSL -o G-Update-1.12.5.apk "https://aka.doubaocdn.com/s/UegPDQ1XFZ"
+          curl -fsSL -o G-Update-1.12.5-src.zip "https://aka.doubaocdn.com/s/bfdTSVCjRJ"
+          ls -lh G-Update-1.12.5.apk G-Update-1.12.5-src.zip
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER="${TAG#v}"
-          gh release create "$TAG" --repo "${{ github.repository }}" --target gupdate \\
-            --title "G-Update ${VER}" --notes-file gupdate/RELEASE.md \\
-            "G-Update-${VER}.apk" "G-Update-${VER}-src.zip"
+          gh release create v1.12.5 --repo "${{ github.repository }}" --target gupdate \\
+            --title "G-Update 1.12.5" --notes-file gupdate/RELEASE.md \\
+            G-Update-1.12.5.apk G-Update-1.12.5-src.zip
