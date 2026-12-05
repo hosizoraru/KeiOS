@@ -1,0 +1,785 @@
+package com.gupdate.app;
+
+import android.app.Activity;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Star List importer, ported from the original KeiOS page: three sources, quality
+ * classification, view filters, APK verification and conflict handling.
+ */
+public final class StarListActivity extends Activity {
+
+    private static final int SOURCE_MINE = 0;
+    private static final int SOURCE_USER = 1;
+    private static final int SOURCE_LIST = 2;
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_IMPORTABLE = 1;
+    private static final int FILTER_VERIFIED = 2;
+    private static final int FILTER_SELECTED = 3;
+    private static final int FILTER_TRACKED = 4;
+
+    private final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private final List<StarCandidate> all = new ArrayList<>();
+    private final List<StarCandidate> visible = new ArrayList<>();
+    private final Set<Integer> qualityFilter = new HashSet<>();
+    private final Set<String> trackedKeys = new HashSet<>();
+
+    private Settings settings;
+    private String token = "";
+    private int source = SOURCE_MINE;
+    private int filter = FILTER_ALL;
+    private boolean includeTracked = false;
+    private boolean loading = false;
+
+    private EditText input;
+    private TextView tokenHint;
+    private TextView loadButton;
+    private TextView status;
+    private TextView importButton;
+    private TextView countLabel;
+    private TextView[] sourceChips = new TextView[3];
+    private TextView[] filterChips = new TextView[5];
+    private TextView[] qualityChips = new TextView[4];
+    private StarAdapter adapter;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        setTheme(Theme.themeRes(this, Settings.load(this)));
+        super.onCreate(savedInstanceState);
+        Theme.load(this);
+        settings = Settings.load(this);
+        token = TrackStore.token(this);
+
+        qualityFilter.add(StarCandidate.Q_ANDROID);
+        qualityFilter.add(StarCandidate.Q_REVIEW);
+
+        for (TrackedItem item : TrackStore.load(this)) {
+            trackedKeys.add((item.owner + "/" + item.repo).toLowerCase(Locale.ROOT));
+        }
+
+        setContentView(buildRoot());
+        selectSource(SOURCE_MINE);
+        refreshChips();
+        renderList();
+    }
+
+    @Override
+    protected void onDestroy() {
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ layout
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private View buildRoot() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Theme.surface);
+        root.setFitsSystemWindows(true);
+
+        root.addView(buildHeader());
+        root.addView(buildSourceRow());
+        root.addView(buildInputRow());
+        root.addView(buildLoadButton());
+        root.addView(buildStatus());
+        root.addView(buildQualityChips());
+        root.addView(buildFilterChips());
+        root.addView(buildActionRow());
+
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setPadding(dp(14), 0, dp(14), dp(6));
+        list.setClipToPadding(false);
+        adapter = new StarAdapter();
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> toggle(visible.get(position)));
+        root.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        root.addView(buildBottomBar());
+        return root;
+    }
+
+    private View buildHeader() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(14), dp(4));
+
+        TextView back = new TextView(this);
+        back.setText("‹");
+        back.setTextSize(26);
+        back.setTextColor(Theme.textSecondary);
+        back.setPadding(0, 0, dp(10), 0);
+        back.setOnClickListener(v -> finish());
+        row.addView(back);
+
+        TextView title = new TextView(this);
+        title.setText("Star List 导入");
+        title.setTextSize(19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Theme.textPrimary);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView close = new TextView(this);
+        close.setText("关闭");
+        close.setTextSize(13);
+        close.setTextColor(Theme.accent);
+        close.setPadding(dp(8), dp(6), 0, dp(6));
+        close.setOnClickListener(v -> finish());
+        row.addView(close);
+        return row;
+    }
+
+    private View buildSourceRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(14), dp(4), dp(14), 0);
+        String[] labels = {"我的", "用户", "列表"};
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView chip = new TextView(this);
+            chip.setText(labels[i]);
+            chip.setTextSize(13);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(10), dp(8), dp(10), dp(8));
+            chip.setOnClickListener(v -> selectSource(index));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            params.setMargins(0, 0, i == labels.length - 1 ? 0 : dp(8), 0);
+            row.addView(chip, params);
+            sourceChips[i] = chip;
+        }
+        return row;
+    }
+
+    private View buildInputRow() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(10), dp(14), 0);
+
+        input = new EditText(this);
+        input.setHintTextColor(Theme.textFaint);
+        input.setTextColor(Theme.textPrimary);
+        input.setTextSize(13);
+        input.setSingleLine(true);
+        input.setBackground(round(Theme.card, Theme.stroke, 12, 1));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.addView(input);
+
+        tokenHint = new TextView(this);
+        tokenHint.setTextSize(11.5f);
+        tokenHint.setTextColor(Theme.textFaint);
+        tokenHint.setPadding(dp(2), dp(6), 0, 0);
+        box.addView(tokenHint);
+        return box;
+    }
+
+    private View buildLoadButton() {
+        loadButton = new TextView(this);
+        loadButton.setText("读取并预览");
+        loadButton.setTextSize(14);
+        loadButton.setTypeface(Typeface.DEFAULT_BOLD);
+        loadButton.setGravity(Gravity.CENTER);
+        loadButton.setTextColor(0xFF0B0B0C);
+        loadButton.setBackground(round(Theme.accent, 0, 12, 0));
+        loadButton.setPadding(0, dp(12), 0, dp(12));
+        loadButton.setOnClickListener(v -> load());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(14), dp(10), dp(14), 0);
+        loadButton.setLayoutParams(params);
+        return loadButton;
+    }
+
+    private View buildStatus() {
+        status = new TextView(this);
+        status.setTextSize(12);
+        status.setTextColor(Theme.textSecondary);
+        status.setPadding(dp(16), dp(8), dp(16), dp(2));
+        status.setText("选择来源后读取列表，预览阶段可以筛选和取消勾选。");
+        return status;
+    }
+
+    private View buildQualityChips() {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setPadding(0, dp(8), 0, 0);
+
+        TextView label = new TextView(this);
+        label.setText("项目类型");
+        label.setTextSize(11.5f);
+        label.setTextColor(Theme.textFaint);
+        label.setPadding(dp(16), 0, 0, dp(4));
+        holder.addView(label);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(14), 0, dp(14), 0);
+        String[] names = {"Android/APK", "待确认", "其他平台", "归档/Fork"};
+        for (int i = 0; i < names.length; i++) {
+            final int quality = i;
+            TextView chip = new TextView(this);
+            chip.setTextSize(12);
+            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.setOnClickListener(v -> {
+                if (!qualityFilter.remove(quality)) qualityFilter.add(quality);
+                refreshChips();
+                renderList();
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.setMargins(0, 0, dp(8), 0);
+            row.addView(chip, params);
+            qualityChips[i] = chip;
+        }
+        scroll.addView(row);
+        holder.addView(scroll);
+        return holder;
+    }
+
+    private View buildFilterChips() {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(dp(14), dp(8), dp(14), 0);
+        String[] names = {"全部", "可导入", "已验证 APK", "已选择", "已追踪"};
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            TextView chip = new TextView(this);
+            chip.setText(names[i]);
+            chip.setTextSize(12);
+            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.setOnClickListener(v -> {
+                filter = index;
+                refreshChips();
+                renderList();
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.setMargins(0, 0, dp(8), 0);
+            row.addView(chip, params);
+            filterChips[i] = chip;
+        }
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private View buildActionRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(6), dp(14), dp(4));
+
+        row.addView(action("选择推荐", v -> {
+            for (StarCandidate candidate : visible) {
+                if (!candidate.tracked && candidate.quality == StarCandidate.Q_ANDROID) {
+                    candidate.selected = true;
+                }
+            }
+            refreshChips();
+            renderList();
+        }), actionParams());
+        row.addView(action("选择当前", v -> {
+            for (StarCandidate candidate : visible) {
+                if (includeTracked || !candidate.tracked) candidate.selected = true;
+            }
+            refreshChips();
+            renderList();
+        }), actionParams());
+        row.addView(action("清空", v -> {
+            for (StarCandidate candidate : all) candidate.selected = false;
+            refreshChips();
+            renderList();
+        }), actionParams());
+
+        TextView verify = action("验证 APK", v -> verifySelected());
+        row.addView(verify, actionParams());
+
+        TextView conflict = action("跳过已追踪", v -> {
+            includeTracked = !includeTracked;
+            refreshChips();
+            renderList();
+        });
+        row.addView(conflict, actionParams());
+        return row;
+    }
+
+    private TextView action(String text, View.OnClickListener listener) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(12);
+        view.setTextColor(Theme.accent);
+        view.setPadding(dp(8), dp(8), dp(8), dp(8));
+        view.setOnClickListener(listener);
+        return view;
+    }
+
+    private LinearLayout.LayoutParams actionParams() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private View buildBottomBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(10), dp(14), dp(14));
+        bar.setBackgroundColor(Theme.surface);
+
+        countLabel = new TextView(this);
+        countLabel.setTextSize(13);
+        countLabel.setTextColor(Theme.textSecondary);
+        bar.addView(countLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        importButton = new TextView(this);
+        importButton.setText("导入已选");
+        importButton.setTextSize(14);
+        importButton.setTypeface(Typeface.DEFAULT_BOLD);
+        importButton.setTextColor(0xFF0B0B0C);
+        importButton.setBackground(round(Theme.good, 0, 12, 0));
+        importButton.setPadding(dp(20), dp(11), dp(20), dp(11));
+        importButton.setOnClickListener(v -> importSelected());
+        bar.addView(importButton);
+        return bar;
+    }
+
+    private GradientDrawable round(int color, int strokeColor, int radius, int strokeWidth) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (strokeWidth > 0) {
+            drawable.setStroke(dp(strokeWidth), strokeColor);
+        }
+        return drawable;
+    }
+
+    // ------------------------------------------------------------ state
+
+    private void selectSource(int index) {
+        source = index;
+        if (index == SOURCE_MINE) {
+            input.setVisibility(View.GONE);
+            tokenHint.setVisibility(View.VISIBLE);
+        } else {
+            input.setVisibility(View.VISIBLE);
+            tokenHint.setVisibility(View.VISIBLE);
+            input.setHint(index == SOURCE_USER
+                    ? "用户名或主页链接，例如 hosizoraru"
+                    : "https://github.com/stars/用户/lists/分类");
+        }
+        refreshChips();
+    }
+
+    private void refreshChips() {
+        for (int i = 0; i < sourceChips.length; i++) {
+            boolean active = i == source;
+            sourceChips[i].setTextColor(active ? Theme.accent : Theme.textSecondary);
+            sourceChips[i].setBackground(active
+                    ? roundWithStroke(Theme.soft, Theme.accent, 10)
+                    : round(Theme.soft, 0, 10, 0));
+        }
+        for (int i = 0; i < filterChips.length; i++) {
+            boolean active = i == filter;
+            filterChips[i].setTextColor(active ? Theme.accent : Theme.textSecondary);
+            filterChips[i].setBackground(active
+                    ? roundWithStroke(Theme.soft, Theme.accent, 10)
+                    : roundSet(Theme.soft));
+        }
+        int[] qualities = {StarCandidate.Q_ANDROID, StarCandidate.Q_REVIEW,
+                StarCandidate.Q_OTHER, StarCandidate.Q_ARCHIVED};
+        String[] names = {"Android/APK", "待确认", "其他平台", "归档/Fork"};
+        for (int i = 0; i < qualityChips.length; i++) {
+            int count = countQuality(qualities[i]);
+            boolean active = qualityFilter.contains(qualities[i]);
+            qualityChips[i].setText(names[i] + " " + count);
+            qualityChips[i].setTextColor(active ? qualityColor(qualities[i]) : Theme.textFaint);
+            qualityChips[i].setBackground(active
+                    ? roundWithStroke(Theme.soft, qualityColor(qualities[i]), 10)
+                    : roundSet(Theme.soft));
+        }
+        int selected = 0;
+        for (StarCandidate candidate : all) if (candidate.selected) selected++;
+        countLabel.setText("已选 " + selected + " / " + all.size());
+        importButton.setEnabled(selected > 0);
+        importButton.setAlpha(selected > 0 ? 1f : 0.5f);
+        importButton.setText(selected > 0 ? "导入 " + selected + " 项" : "导入已选");
+
+        if (source == SOURCE_MINE) {
+            tokenHint.setText(TextUtils.isEmpty(token)
+                    ? "需要先在「GitHub 抓取方案」里填写 API Token"
+                    : "将读取当前 Token 所属账号的 /user/starred");
+            loadButton.setEnabled(!TextUtils.isEmpty(token) && !loading);
+            loadButton.setAlpha(TextUtils.isEmpty(token) ? 0.5f : 1f);
+        } else {
+            tokenHint.setText(source == SOURCE_USER
+                    ? "读取他人的公开 stars，不需要 Token"
+                    : "粘贴 Star List 分类链接，例如 https://github.com/stars/octocat/lists/android");
+            loadButton.setEnabled(!loading);
+            loadButton.setAlpha(loading ? 0.5f : 1f);
+        }
+    }
+
+    private GradientDrawable roundSet(int color) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(10));
+        return drawable;
+    }
+
+    private GradientDrawable roundWithStroke(int color, int stroke, int radius) {
+        GradientDrawable drawable = round(color, stroke, radius, 1);
+        return drawable;
+    }
+
+    private int qualityColor(int quality) {
+        switch (quality) {
+            case StarCandidate.Q_ANDROID: return Theme.good;
+            case StarCandidate.Q_OTHER: return Theme.textSecondary;
+            case StarCandidate.Q_ARCHIVED: return Theme.danger;
+            default: return Theme.accent;
+        }
+    }
+
+    private int countQuality(int quality) {
+        int count = 0;
+        for (StarCandidate candidate : all) if (candidate.quality == quality) count++;
+        return count;
+    }
+
+    // ------------------------------------------------------------ load
+
+    private void load() {
+        if (loading) return;
+        final String value = input.getText().toString().trim();
+        if (source == SOURCE_MINE && TextUtils.isEmpty(token)) {
+            toast("先在「GitHub 抓取方案」里填写 API Token");
+            return;
+        }
+        if (source == SOURCE_USER && value.isEmpty()) {
+            toast("请填写用户名或主页链接");
+            return;
+        }
+        if (source == SOURCE_LIST && value.isEmpty()) {
+            toast("请粘贴 Star List 链接");
+            return;
+        }
+        loading = true;
+        loadButton.setText("读取中…");
+        refreshChips();
+        status.setText("正在读取…");
+
+        worker.execute(() -> {
+            try {
+                List<StarCandidate> fetched;
+                if (source == SOURCE_MINE) {
+                    fetched = StarFetcher.fetchMyStars(token, 1000, null);
+                } else if (source == SOURCE_USER) {
+                    fetched = StarFetcher.fetchUserStars(value, token, 1000, null);
+                } else {
+                    fetched = StarFetcher.fetchStarList(value, token, 1000, null);
+                }
+                main.post(() -> onLoaded(fetched));
+            } catch (Exception error) {
+                String message = error.getMessage() == null ? "读取失败" : error.getMessage();
+                main.post(() -> {
+                    loading = false;
+                    loadButton.setText("读取并预览");
+                    status.setText("读取失败：" + message);
+                    refreshChips();
+                });
+            }
+        });
+    }
+
+    private void onLoaded(List<StarCandidate> fetched) {
+        loading = false;
+        loadButton.setText("读取并预览");
+        all.clear();
+        all.addAll(fetched);
+        int importable = 0;
+        for (StarCandidate candidate : all) {
+            candidate.tracked = trackedKeys.contains(candidate.fullName().toLowerCase(Locale.ROOT));
+            if (!candidate.tracked) importable++;
+            if (!candidate.tracked && candidate.quality == StarCandidate.Q_ANDROID) {
+                candidate.selected = true;
+            }
+        }
+        status.setText("读取 " + all.size() + " 个仓库，可导入 " + importable
+                + " 个，已追踪 " + (all.size() - importable) + " 个。");
+        refreshChips();
+        renderList();
+    }
+
+    private void renderList() {
+        visible.clear();
+        for (StarCandidate candidate : all) {
+            if (!qualityFilter.contains(candidate.quality)) continue;
+            switch (filter) {
+                case FILTER_IMPORTABLE:
+                    if (candidate.tracked) continue;
+                    break;
+                case FILTER_VERIFIED:
+                    if (!candidate.verified) continue;
+                    break;
+                case FILTER_SELECTED:
+                    if (!candidate.selected) continue;
+                    break;
+                case FILTER_TRACKED:
+                    if (!candidate.tracked) continue;
+                    break;
+                default:
+                    break;
+            }
+            visible.add(candidate);
+        }
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (all.isEmpty()) {
+            // keep the original hint
+        } else if (visible.isEmpty()) {
+            status.setText("当前筛选下没有仓库，换个筛选或类型试试。");
+        }
+    }
+
+    private void toggle(StarCandidate candidate) {
+        if (candidate.tracked && !includeTracked) {
+            toast("这个仓库已经在跟踪列表里");
+            return;
+        }
+        candidate.selected = !candidate.selected;
+        refreshChips();
+        adapter.notifyDataSetChanged();
+    }
+
+    // ------------------------------------------------------------ verify
+
+    private void verifySelected() {
+        List<StarCandidate> targets = new ArrayList<>();
+        for (StarCandidate candidate : visible) {
+            if (candidate.selected && !candidate.verified && !candidate.verifying) {
+                targets.add(candidate);
+            }
+        }
+        if (targets.isEmpty()) {
+            toast("先勾选要验证的仓库");
+            return;
+        }
+        if (targets.size() > 20) {
+            targets = targets.subList(0, 20);
+            toast("一次最多验证 20 个，已取前 20 个");
+        }
+        status.setText("正在下载最新 Release 的 APK 读取包名…");
+        for (final StarCandidate candidate : targets) {
+            candidate.verifying = true;
+            adapter.notifyDataSetChanged();
+            worker.execute(() -> {
+                String pkg = null;
+                String error = null;
+                try {
+                    pkg = StarFetcher.verifyApk(candidate.owner, candidate.repo, token);
+                } catch (Exception failure) {
+                    error = failure.getMessage();
+                }
+                final String resultPkg = pkg;
+                final String resultError = error;
+                main.post(() -> {
+                    candidate.verifying = false;
+                    if (resultPkg != null) {
+                        candidate.verified = true;
+                        candidate.pkg = resultPkg;
+                        candidate.error = "";
+                    } else {
+                        candidate.error = resultError == null ? "验证失败" : resultError;
+                    }
+                    adapter.notifyDataSetChanged();
+                    refreshChips();
+                });
+            });
+        }
+    }
+
+    // ------------------------------------------------------------ import
+
+    private void importSelected() {
+        List<StarCandidate> picked = new ArrayList<>();
+        for (StarCandidate candidate : all) {
+            if (candidate.selected) picked.add(candidate);
+        }
+        if (picked.isEmpty()) return;
+
+        List<TrackedItem> items = TrackStore.load(this);
+        int added = 0;
+        int updated = 0;
+        int skipped = 0;
+        for (StarCandidate candidate : picked) {
+            TrackedItem existing = null;
+            for (TrackedItem item : items) {
+                if (item.owner.equalsIgnoreCase(candidate.owner)
+                        && item.repo.equalsIgnoreCase(candidate.repo)) {
+                    existing = item;
+                    break;
+                }
+            }
+            if (existing != null) {
+                if (!includeTracked) {
+                    skipped++;
+                    continue;
+                }
+                if (existing.packageName.isEmpty() && !candidate.pkg.isEmpty()) {
+                    existing.packageName = candidate.pkg;
+                    existing.pkgMatch = "apk";
+                }
+                updated++;
+                continue;
+            }
+            TrackedItem item = new TrackedItem();
+            item.owner = candidate.owner;
+            item.repo = candidate.repo;
+            item.repoUrl = "https://github.com/" + candidate.fullName();
+            item.appLabel = candidate.repo;
+            item.sourceMode = "github_repository";
+            item.packageName = candidate.pkg;
+            item.pkgMatch = candidate.pkg.isEmpty() ? "" : "apk";
+            item.id = TrackedItem.buildId(item.owner, item.repo, item.packageName);
+            items.add(item);
+            added++;
+        }
+        TrackStore.save(this, items);
+
+        StringBuilder message = new StringBuilder();
+        message.append("新增 ").append(added).append(" 项");
+        if (updated > 0) message.append(" · 更新 ").append(updated).append(" 项");
+        if (skipped > 0) message.append(" · 跳过 ").append(skipped).append(" 项已追踪");
+        toast(message.toString());
+        setResult(RESULT_OK);
+        finish();
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    // ------------------------------------------------------------ adapter
+
+    private final class StarAdapter extends BaseAdapter {
+
+        @Override
+        public int getCount() {
+            return visible.size();
+        }
+
+        @Override
+        public StarCandidate getItem(int position) {
+            return visible.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            StarCandidate candidate = visible.get(position);
+
+            LinearLayout card = new LinearLayout(StarListActivity.this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setBackgroundResource(R.drawable.bg_card);
+            card.setPadding(dp(12), dp(11), dp(12), dp(11));
+            card.setLayoutParams(new ListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            ImageView check = new ImageView(StarListActivity.this);
+            check.setImageResource(candidate.selected ? R.drawable.ic_check : R.drawable.ic_ring);
+            check.setImageTintList(ColorStateList.valueOf(
+                    candidate.selected ? Theme.good : Theme.textFaint));
+            LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+            checkParams.setMargins(0, dp(2), dp(10), 0);
+            card.addView(check, checkParams);
+
+            LinearLayout text = new LinearLayout(StarListActivity.this);
+            text.setOrientation(LinearLayout.VERTICAL);
+            card.addView(text, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView name = new TextView(StarListActivity.this);
+            name.setText(candidate.fullName());
+            name.setTextSize(14.5f);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setTextColor(candidate.tracked ? Theme.textSecondary : Theme.textPrimary);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            text.addView(name);
+
+            if (!candidate.description.trim().isEmpty()) {
+                TextView desc = new TextView(StarListActivity.this);
+                desc.setText(candidate.description.trim());
+                desc.setTextSize(12);
+                desc.setTextColor(Theme.textSecondary);
+                desc.setMaxLines(2);
+                desc.setEllipsize(TextUtils.TruncateAt.END);
+                desc.setPadding(0, dp(3), 0, 0);
+                text.addView(desc);
+            }
+
+            StringBuilder meta = new StringBuilder();
+            if (!candidate.language.trim().isEmpty()) meta.append(candidate.language).append(" · ");
+            meta.append("★").append(candidate.stars).append(" · ").append(candidate.qualityLabel());
+            if (candidate.tracked) meta.append(" · 已追踪");
+            if (candidate.verifying) meta.append(" · 验证中…");
+            else if (candidate.verified) meta.append(" · 包名 ").append(candidate.pkg);
+            else if (!candidate.error.isEmpty()) meta.append(" · ").append(candidate.error);
+
+            TextView metaView = new TextView(StarListActivity.this);
+            metaView.setText(meta.toString());
+            metaView.setTextSize(11);
+            metaView.setTextColor(candidate.verified ? Theme.good
+                    : candidate.error.isEmpty() ? Theme.textFaint : Theme.danger);
+            metaView.setPadding(0, dp(4), 0, 0);
+            text.addView(metaView);
+
+            LinearLayout wrapper = new LinearLayout(StarListActivity.this);
+            wrapper.setOrientation(LinearLayout.VERTICAL);
+            wrapper.setPadding(0, 0, 0, dp(8));
+            wrapper.addView(card);
+            return wrapper;
+        }
+    }
+}

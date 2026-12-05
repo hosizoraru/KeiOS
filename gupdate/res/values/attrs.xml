@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="kSurface" format="color" />
+    <attr name="kCard" format="color" />
+    <attr name="kStroke" format="color" />
+    <attr name="kSoft" format="color" />
+    <attr name="kSoftStroke" format="color" />
+    <attr name="kTextPrimary" format="color" />
+    <attr name="kTextSecondary" format="color" />
+    <attr name="kTextFaint" format="color" />
+    <attr name="kAccent" format="color" />
+    <attr name="kGood" format="color" />
+    <attr name="kLime" format="color" />
+    <attr name="kDanger" format="color" />
+    <attr name="kGoodBg" format="color" />
+    <attr name="kGoodStroke" format="color" />
+    <attr name="kIconTint" format="color" />
+    <attr name="kHeaderStart" format="color" />
+    <attr name="kHeaderEnd" format="color" />
+    <attr name="kHeaderStroke" format="color" />
+</resources>

@@ -1,0 +1,2354 @@
+package com.gupdate.app;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.inputmethod.InputMethodManager;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity implements TrackAdapter.Callback {
+
+    private static final int REQ_PICK = 1001;
+    private static final int REQ_EXPORT = 1002;
+    private static final int REQ_STAR = 1003;
+    private static final long MAX_IMPORT_BYTES = 64L * 1024L * 1024L;
+
+    private static final int SORT_RECENT = 0;
+    private static final int SORT_NAME = 1;
+    private static final int SORT_UPDATE = 2;
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_UPDATE = 1;
+    private static final int FILTER_FAILED = 2;
+    private static final int FILTER_PRE = 3;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    private ListView listView;
+    private TextView emptyView;
+    private TextView pullView;
+    private TextView checkedAtView;
+    private TextView stateView;
+    private TextView totalView;
+    private TextView stableView;
+    private TextView preView;
+    private TextView failedView;
+    private TextView sourceView;
+    private ProgressBar progressView;
+    private EditText searchInput;
+    private TextView cancelView;
+    private TextView filterChipView;
+    private View emptyStateView;
+    private View selectionBar;
+    private TextView selectionCountView;
+
+    private TrackAdapter adapter;
+    private Settings settings;
+    private final List<TrackedItem> allItems = new ArrayList<>();
+    private final Set<String> expanded = new HashSet<>();
+    /** DownloadManager id → display name, so a finished download can prompt the installer. */
+    private final Map<Long, String> pendingDownloads = new LinkedHashMap<>();
+    private android.content.BroadcastReceiver downloadReceiver;
+    private String focusId = "";
+    /** Kept so a download can resume by itself after the install or storage prompt. */
+    private TrackedItem pendingDownloadItem;
+    private TrackedItem.Asset pendingDownloadAsset;
+
+    private int sortMode = SORT_RECENT;
+    private boolean orderAsc = false;
+    private int filterMode = FILTER_ALL;
+    private String query = "";
+    private boolean checking;
+    private boolean pulling;
+    private UpdateChecker.Run currentRun;
+    private boolean selectionMode;
+    private boolean launchCheckStarted;
+    /** True for the on-launch check: it refreshes quietly instead of firing notifications. */
+    private boolean autoCheckRun;
+    private final Set<String> selection = new HashSet<>();
+
+    private float pullStartY;
+    private String pendingExport;
+    private Dialog sheet;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        setTheme(Theme.themeRes(this, Settings.load(this)));
+        super.onCreate(savedInstanceState);
+        Theme.load(this);
+        setContentView(R.layout.activity_main);
+
+        listView = findViewById(R.id.list);
+        emptyView = findViewById(R.id.tvEmpty);
+        pullView = findViewById(R.id.tvPull);
+        checkedAtView = findViewById(R.id.tvCheckedAt);
+        stateView = findViewById(R.id.tvState);
+        totalView = findViewById(R.id.tvTotal);
+        stableView = findViewById(R.id.tvStable);
+        preView = findViewById(R.id.tvPre);
+        failedView = findViewById(R.id.tvFailed);
+        sourceView = findViewById(R.id.tvSource);
+        progressView = findViewById(R.id.progress);
+        searchInput = findViewById(R.id.etSearch);
+        cancelView = findViewById(R.id.tvCancel);
+        filterChipView = findViewById(R.id.tvFilterChip);
+        emptyStateView = findViewById(R.id.emptyState);
+        selectionBar = findViewById(R.id.selectionBar);
+        selectionCountView = findViewById(R.id.tvSelectionCount);
+
+        settings = Settings.load(this);
+        sortMode = settings.sortMode;
+        orderAsc = settings.orderAsc;
+        filterMode = settings.filterMode;
+        KeiNotify.ensureChannel(this);
+        maybeAskNotificationPermission();
+        adapter = new TrackAdapter(this, this);
+        listView.setAdapter(adapter);
+
+        allItems.addAll(TrackStore.load(this));
+
+        findViewById(R.id.btnExport).setOnClickListener(v -> exportTracking());
+        findViewById(R.id.btnMenu).setOnClickListener(v -> showMenu());
+        findViewById(R.id.btnSearchClose).setOnClickListener(v -> searchInput.setText(""));
+        findViewById(R.id.btnEmptyAction).setOnClickListener(v -> pickFile());
+        cancelView.setOnClickListener(v -> {
+            if (currentRun != null) {
+                currentRun.cancel();
+                cancelView.setText(R.string.cancelling);
+                cancelView.setEnabled(false);
+            }
+        });
+        filterChipView.setOnClickListener(v -> {
+            filterMode = FILTER_ALL;
+            settings.filterMode = filterMode;
+            settings.save(this);
+            applyFilter();
+            updateHeader();
+        });
+        findViewById(R.id.btnSelectAll).setOnClickListener(v -> selectAllVisible());
+        findViewById(R.id.btnSelectionDone).setOnClickListener(v -> exitSelection());
+        findViewById(R.id.btnSelectionDelete).setOnClickListener(v -> deleteSelection());
+        findViewById(R.id.btnSelectionCheck).setOnClickListener(v -> checkSelection());
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                query = s.toString().trim();
+                applyFilter();
+            }
+        });
+
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            TrackedItem item = adapter.getItem(position);
+            if (selectionMode) {
+                toggleSelection(item);
+            } else {
+                onExpandToggle(item);
+            }
+        });
+        listView.setOnItemLongClickListener((parent, view, position, id) -> {
+            enterSelection(adapter.getItem(position));
+            return true;
+        });
+        installPullToRefresh();
+        registerDownloadReceiver();
+
+        updateHeader();
+        applyFilter();
+        handleIntent(getIntent());
+        postLaunchCheck();
+    }
+
+    /**
+     * Every cold start checks once, automatically — the user's rule: no background job, but opening
+     * the app should not need a second tap. Resuming from recents does not re-check.
+     */
+    private void postLaunchCheck() {
+        if (launchCheckStarted) return;
+        launchCheckStarted = true;
+        main.postDelayed(() -> {
+            if (checking || allItems.isEmpty() || isFinishing()) return;
+            autoCheckRun = true;
+            startCheck(new ArrayList<>(allItems), false);
+        }, 400L);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adapter != null) {
+            adapter.invalidateInstalled();
+            autoMatchPackages();
+            adapter.notifyDataSetChanged();
+            updateHeader();
+            resumePendingDownload();
+        }
+    }
+
+    /** Comes back from "install unknown apps": continue the download the user had started. */
+    private void resumePendingDownload() {
+        if (pendingDownloadAsset == null || pendingDownloadItem == null) return;
+        if (!Perm.install(this) || !Perm.storage(this)) return;
+        TrackedItem item = pendingDownloadItem;
+        TrackedItem.Asset asset = pendingDownloadAsset;
+        pendingDownloadItem = null;
+        pendingDownloadAsset = null;
+        downloadAsset(item, asset);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == 2002 && granted && pendingDownloadAsset != null) {
+            resumePendingDownload();
+            return;
+        }
+        if (!granted && requestCode == 2001) {
+            toast("没有通知权限，检测结果不会提醒");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (downloadReceiver != null) {
+            try {
+                unregisterReceiver(downloadReceiver);
+            } catch (Exception ignored) {
+            }
+            downloadReceiver = null;
+        }
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ pull to refresh
+
+    private void installPullToRefresh() {
+        final int threshold = dp(62);
+        listView.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pulling = !checking
+                            && listView.getFirstVisiblePosition() == 0
+                            && (listView.getChildCount() == 0 || listView.getChildAt(0).getTop() >= 0);
+                    pullStartY = event.getY();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!pulling) break;
+                    float delta = event.getY() - pullStartY;
+                    if (delta <= 0) {
+                        listView.setTranslationY(0f);
+                        pullView.setVisibility(View.GONE);
+                        break;
+                    }
+                    float shift = Math.min(delta * 0.42f, dp(110));
+                    listView.setTranslationY(shift);
+                    pullView.setVisibility(View.VISIBLE);
+                    pullView.setText(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!pulling) break;
+                    boolean trigger = listView.getTranslationY() >= threshold;
+                    listView.animate().translationY(0f).setDuration(160).start();
+                    pulling = false;
+                    if (trigger) {
+                        pullView.setText(R.string.pull_loading);
+                        startCheck(allItems, false);
+                    } else {
+                        pullView.setVisibility(View.GONE);
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    private void hidePull() {
+        pullView.setVisibility(View.GONE);
+        listView.setTranslationY(0f);
+    }
+
+    // ------------------------------------------------------------ import / export
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String focus = intent.getStringExtra("focus_id");
+        if (focus != null && !focus.isEmpty()) {
+            focusId = focus;
+            intent.removeExtra("focus_id");
+            main.postDelayed(this::focusTracked, 500L);
+        }
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+            importUri(intent.getData());
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (text != null && !text.trim().isEmpty()) {
+                importText(text);
+            }
+        }
+    }
+
+    /** Scrolls to the row a notification pointed at and expands it. */
+    private void focusTracked() {
+        if (focusId == null || focusId.isEmpty()) return;
+        query = "";
+        if (searchInput != null) searchInput.setText("");
+        filterMode = FILTER_ALL;
+        expanded.add(focusId);
+        adapter.setExpanded(focusId, true);
+        applyFilter();
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (focusId.equals(adapter.getItem(i).id)) {
+                final int position = i;
+                listView.post(() -> listView.setSelection(position));
+                break;
+            }
+        }
+    }
+
+    private void pickFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_PICK);
+        } catch (ActivityNotFoundException error) {
+            toast("没有可用的文件选择器");
+        }
+    }
+
+    private void exportTracking() {
+        if (allItems.isEmpty()) {
+            toast("没有可导出的条目");
+            return;
+        }
+        String json;
+        try {
+            json = buildExportJson();
+        } catch (Exception error) {
+            toast(getString(R.string.export_failed, messageOf(error)));
+            return;
+        }
+        pendingExport = json;
+        String name = Exporter.fileName();
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(intent, REQ_EXPORT);
+        } catch (ActivityNotFoundException error) {
+            shareExport(json);
+        }
+    }
+
+    private void shareExport(String json) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, json);
+        try {
+            startActivity(Intent.createChooser(send, getString(R.string.export_title)));
+        } catch (ActivityNotFoundException error) {
+            toast("没有可分享的应用");
+        }
+    }
+
+    private String buildExportJson() throws Exception {
+        return Exporter.build(allItems, localTypes());
+    }
+
+    private Map<String, String> localTypes() {
+        Map<String, String> types = new LinkedHashMap<>();
+        for (InstalledApps.App app : InstalledApps.all(this)) {
+            types.put(app.pkg, app.system ? "system" : "user");
+        }
+        return types;
+    }
+
+    private void writeExport(Uri uri) {
+        if (pendingExport == null) return;
+        try {
+            OutputStream out = getContentResolver().openOutputStream(uri, "wt");
+            if (out == null) throw new IOException("无法写入");
+            out.write(pendingExport.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            out.close();
+            toast(getString(R.string.export_done, allItems.size()));
+        } catch (Exception error) {
+            toast(getString(R.string.export_failed, messageOf(error)));
+        } finally {
+            pendingExport = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_STAR) {
+            if (resultCode == RESULT_OK) {
+                allItems.clear();
+                allItems.addAll(TrackStore.load(this));
+                adapter.invalidateInstalled();
+                updateHeader();
+                applyFilter();
+            }
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (requestCode == REQ_PICK) {
+            importUri(data.getData());
+        } else if (requestCode == REQ_EXPORT) {
+            writeExport(data.getData());
+        }
+    }
+
+    private void importUri(final Uri uri) {
+        setState("正在读取配置…");
+        worker.execute(() -> {
+            try {
+                String text = readUri(uri);
+                final ImportParser.Result result = ImportParser.parse(text);
+                main.post(() -> applyImport(result));
+            } catch (final Exception error) {
+                main.post(() -> {
+                    setState(getString(R.string.import_failed, messageOf(error)));
+                    toast(getString(R.string.import_failed, messageOf(error)));
+                });
+            }
+        });
+    }
+
+    private void importText(final String text) {
+        setState("正在解析分享内容…");
+        worker.execute(() -> {
+            try {
+                final ImportParser.Result result = ImportParser.parse(text);
+                main.post(() -> applyImport(result));
+            } catch (final Exception error) {
+                main.post(() -> {
+                    setState(getString(R.string.import_failed, messageOf(error)));
+                    toast(getString(R.string.import_failed, messageOf(error)));
+                });
+            }
+        });
+    }
+
+    private void applyImport(ImportParser.Result result) {
+        Map<String, TrackedItem> merged = new LinkedHashMap<>();
+        for (TrackedItem item : allItems) {
+            merged.put(item.id, item);
+        }
+        int added = 0;
+        int updated = 0;
+        for (TrackedItem item : result.items) {
+            TrackedItem previous = merged.get(item.id);
+            if (previous == null) {
+                merged.put(item.id, item);
+                added++;
+            } else {
+                carryOver(previous, item);
+                merged.put(item.id, item);
+                updated++;
+            }
+        }
+        allItems.clear();
+        allItems.addAll(merged.values());
+        TrackStore.save(this, allItems);
+        autoMatchPackages();
+        updateHeader();
+        applyFilter();
+        setState("导入完成");
+        toast(getString(R.string.import_done, added, updated, result.invalid, result.unsupported));
+    }
+
+    /** Keeps the last check result when re-importing an entry that already exists. */
+    private static void carryOver(TrackedItem previous, TrackedItem next) {
+        if (next.checkedAt > 0) return;
+        next.checkedAt = previous.checkedAt;
+        next.latestTag = previous.latestTag;
+        next.latestUrl = previous.latestUrl;
+        next.latestPublishedDate = previous.latestPublishedDate;
+        next.latestBody = previous.latestBody;
+        next.latestPreTag = previous.latestPreTag;
+        next.latestPreUrl = previous.latestPreUrl;
+        next.assets = previous.assets;
+        next.latestRunId = previous.latestRunId;
+        next.latestRunUrl = previous.latestRunUrl;
+        next.latestRunDate = previous.latestRunDate;
+        next.lastSeenRunId = previous.lastSeenRunId;
+        next.newBuild = previous.newBuild;
+        next.error = previous.error;
+    }
+
+    /**
+     * Binds entries whose declared package is missing (or not installed) to an installed app whose
+     * name matches. Manual bindings are never overwritten.
+     */
+    private void autoMatchPackages() {
+        boolean changed = false;
+        for (TrackedItem item : allItems) {
+            if ("manual".equals(item.pkgMatch) || !item.supported()) continue;
+            String pkg = item.packageName == null ? "" : item.packageName.trim();
+            if (!pkg.isEmpty() && !installedVersion(pkg).isEmpty()) continue;
+            String guess = pkg.isEmpty() ? null : InstalledApps.similarPackage(this, pkg);
+            if (guess == null) {
+                guess = InstalledApps.guess(this, new String[]{
+                        item.appLabel,
+                        InstalledApps.repoHint(item.repo),
+                        item.repo,
+                });
+            }
+            if (guess != null && !guess.equals(pkg)) {
+                item.packageName = guess;
+                item.pkgMatch = "auto";
+                changed = true;
+            }
+        }
+        if (changed) TrackStore.save(this, allItems);
+    }
+
+    private void showBindPicker(final TrackedItem item) {
+        final List<InstalledApps.App> apps = InstalledApps.all(this);
+        final String repo = item.repo == null ? "" : item.repo;
+        final String label = item.appLabel == null ? "" : item.appLabel;
+
+        final java.util.Map<String, Integer> scores = new java.util.HashMap<>();
+        final List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < apps.size(); i++) {
+            InstalledApps.App app = apps.get(i);
+            int score = Math.max(nameScore(repo, app.label), nameScore(repo, app.pkg));
+            score = Math.max(score, nameScore(label, app.label));
+            scores.put(app.pkg + "#" + i, score);
+            order.add(i);
+        }
+        order.sort((left, right) -> {
+            int a = scores.get(apps.get(left).pkg + "#" + left);
+            int b = scores.get(apps.get(right).pkg + "#" + right);
+            if (a != b) return b - a;
+            return apps.get(left).label.compareToIgnoreCase(apps.get(right).label);
+        });
+
+        final List<InstalledApps.App> sorted = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        final List<String> subtitles = new ArrayList<>();
+        int suggested = 0;
+        for (int index : order) {
+            InstalledApps.App app = apps.get(index);
+            int score = scores.get(app.pkg + "#" + index);
+            boolean strong = score >= 55 && suggested < 3;
+            if (strong) suggested++;
+            sorted.add(app);
+            labels.add(strong ? "★ " + app.label : app.label);
+            subtitles.add(strong ? app.pkg + " · 推荐" : app.pkg);
+        }
+
+        String title = suggested > 0
+                ? getString(R.string.bind_title) + " · ★ 推荐 " + suggested
+                : getString(R.string.bind_title);
+        Ui.picker(this, title, getString(R.string.bind_hint), labels, subtitles, index -> {
+            InstalledApps.App picked = sorted.get(index);
+            item.packageName = picked.pkg;
+            item.pkgMatch = "manual";
+            TrackStore.save(MainActivity.this, allItems);
+            adapter.invalidateInstalled();
+            adapter.notifyDataSetChanged();
+            updateHeader();
+            toast(getString(R.string.bind_done, picked.label));
+        });
+    }
+
+    /** 0-100 similarity used only to order the binding list; exact beats prefix beats fuzzy. */
+    private static int nameScore(String a, String b) {
+        String left = normalizeName(a);
+        String right = normalizeName(b);
+        if (left.isEmpty() || right.isEmpty()) return 0;
+        if (left.equals(right)) return 100;
+        if (left.length() >= 4 && (left.contains(right) || right.contains(left))) return 78;
+        int dice = (int) Math.round(dice(left, right) * 100);
+        return Math.min(70, dice);
+    }
+
+    private static String normalizeName(String value) {
+        if (value == null) return "";
+        StringBuilder out = new StringBuilder();
+        String lower = value.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (Character.isLetterOrDigit(c)) out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static double dice(String a, String b) {
+        if (a.length() < 2 || b.length() < 2) return a.equals(b) ? 1 : 0;
+        java.util.Map<String, Integer> grams = new java.util.HashMap<>();
+        for (int i = 0; i < a.length() - 1; i++) {
+            String gram = a.substring(i, i + 2);
+            grams.put(gram, grams.getOrDefault(gram, 0) + 1);
+        }
+        int hits = 0;
+        int total = b.length() - 1;
+        for (int i = 0; i < b.length() - 1; i++) {
+            String gram = b.substring(i, i + 2);
+            Integer count = grams.get(gram);
+            if (count != null && count > 0) {
+                grams.put(gram, count - 1);
+                hits++;
+            }
+        }
+        return (2.0 * hits) / (a.length() - 1 + total);
+    }
+
+    /**
+     * Downloads the smallest APK asset of the latest release and reads its manifest package, which
+     * is the only reliable link between a repo and the app actually installed on the phone.
+     */
+    private void probeAssetPackage(final TrackedItem item) {
+        TrackedItem.Asset asset = pickApkAsset(item);
+        if (asset == null) {
+            toast(getString(R.string.probe_no_apk));
+            return;
+        }
+        final TrackedItem.Asset target = asset;
+        toast(getString(R.string.probe_start, asset.name));
+        worker.execute(() -> {
+            String found = null;
+            String failure = null;
+            try {
+                byte[] bytes = Http.download(target.url, TrackStore.token(MainActivity.this),
+                        64L * 1024L * 1024L);
+                found = PkgProbe.packageOfApk(PkgProbe.stream(bytes));
+            } catch (Exception error) {
+                failure = messageOf(error);
+            }
+            final String pkg = found;
+            final String error = failure;
+            main.post(() -> {
+                if (error != null) {
+                    toast(getString(R.string.probe_failed, error));
+                    return;
+                }
+                item.packageName = pkg;
+                item.pkgMatch = "apk";
+                TrackStore.save(MainActivity.this, allItems);
+                adapter.invalidateInstalled();
+                adapter.notifyDataSetChanged();
+                updateHeader();
+                toast(installedVersion(pkg).isEmpty()
+                        ? getString(R.string.probe_ok_missing, pkg)
+                        : getString(R.string.probe_ok, pkg));
+            });
+        });
+    }
+
+    /** Smallest .apk asset, preferring arm64 builds when several architectures are published. */
+    private static TrackedItem.Asset pickApkAsset(TrackedItem item) {
+        return AssetPicker.pick(item, item.packageName);
+    }
+
+    // ------------------------------------------------------------ check
+
+    private void startCheck(final List<TrackedItem> targets, final boolean perItem) {
+        if (checking) {
+            hidePull();
+            return;
+        }
+        if (targets.isEmpty()) {
+            hidePull();
+            toast("先导入配置");
+            return;
+        }
+        final List<TrackedItem> snapshot = new ArrayList<>(targets);
+        final boolean silent = autoCheckRun;
+        autoCheckRun = false;
+        checking = true;
+        if (perItem) {
+            for (TrackedItem item : snapshot) item.checking = true;
+            adapter.notifyDataSetChanged();
+        }
+        maybeAskNotificationPermission();
+        final KeiNotify.State notifyState = new KeiNotify.State();
+        notifyState.total = snapshot.size();
+        notifyState.scope = perItem
+                ? getString(R.string.scope_single)
+                : getString(R.string.scope_all, snapshot.size());
+        notifyState.scopeCompact = perItem
+                ? getString(R.string.scope_single)
+                : getString(R.string.scope_all_compact, snapshot.size());
+        if (perItem) {
+            if (!silent) KeiNotify.progress(this, notifyState);
+            setState(getString(R.string.checking), Theme.accent);
+        } else {
+            if (!silent) KeiNotify.progress(this, notifyState);
+            progressView.setVisibility(View.VISIBLE);
+            pullView.setVisibility(View.VISIBLE);
+            pullView.setText(R.string.pull_loading);
+            setState(getString(R.string.checking), Theme.accent);
+            cancelView.setVisibility(View.VISIBLE);
+            cancelView.setEnabled(true);
+            cancelView.setText(R.string.cancel);
+        }
+
+        currentRun = UpdateChecker.checkAll(this, snapshot, TrackStore.token(this), settings, new UpdateChecker.Listener() {
+            @Override
+            public void onItemUpdated(TrackedItem item) {
+                notifyState.current++;
+                if (!item.error.isEmpty()) {
+                    notifyState.failed++;
+                } else {
+                    String installed = installedVersion(item.packageName);
+                    if (!installed.isEmpty()
+                            && VersionCompare.isNewer(item.effectiveTag(), installed)) {
+                        if (item.preferPreRelease) {
+                            notifyState.preReleaseUpdates++;
+                        } else {
+                            notifyState.stableUpdates++;
+                        }
+                    }
+                }
+                if (!silent) KeiNotify.progress(MainActivity.this, notifyState);
+                adapter.notifyDataSetChanged();
+                updateHeader();
+            }
+
+            @Override
+            public void onFinished(int ok, int failed, boolean rateLimited, boolean cancelled) {
+                checking = false;
+                currentRun = null;
+                cancelView.setVisibility(View.GONE);
+                for (TrackedItem item : snapshot) item.checking = false;
+                if (!perItem) {
+                    progressView.setVisibility(View.GONE);
+                    hidePull();
+                }
+                TrackStore.save(MainActivity.this, allItems);
+                if (!perItem) {
+                    long now = System.currentTimeMillis();
+                    TrackStore.setLastCheckedAt(MainActivity.this, now);
+                    TrackStore.addHistory(MainActivity.this, now + "|" + ok + "|" + failed, 30);
+                    setState(cancelled ? "已取消 · 完成 " + ok + "/" + snapshot.size() : "已刷新",
+                            cancelled ? Theme.textSecondary : Theme.good);
+                    autoMatchPackages();
+                } else {
+                    setState("已刷新 1 项", Theme.good);
+                }
+                updateHeader();
+                adapter.notifyDataSetChanged();
+                if (!perItem && !silent) {
+                    toast(getString(R.string.check_done, ok, failed));
+                }
+                if (rateLimited) {
+                    toast(getString(R.string.need_token));
+                }
+                boolean fellBack = false;
+                for (TrackedItem each : snapshot) {
+                    if (each.atomFallback) {
+                        fellBack = true;
+                        break;
+                    }
+                }
+                if (fellBack && !silent) {
+                    toast("部分条目由 Atom 兜底：只有版本号和日期，没有安装包与说明");
+                }
+                if (silent) {
+                    return;
+                }
+                if (cancelled) {
+                    notifyState.current = notifyState.total;
+                    recountNotifyUpdates(notifyState);
+                    KeiNotify.cancelled(MainActivity.this, notifyState);
+                    return;
+                }
+                recountNotifyUpdates(notifyState);
+                notifyState.current = notifyState.total;
+                if (!perItem) {
+                    postItemNotifications(snapshot);
+                }
+                if (notifyState.failed > 0 && ok == 0) {
+                    KeiNotify.failed(MainActivity.this, notifyState);
+                } else {
+                    KeiNotify.completed(MainActivity.this, notifyState);
+                }
+            }
+        });
+    }
+
+    /**
+     * One notification per updated repo, capped at five so a large list cannot flood the shade.
+     * Entries whose latest tag is ignored are skipped, and that includes the summary count above.
+     */
+    private void postItemNotifications(List<TrackedItem> snapshot) {
+        List<TrackedItem> updated = new ArrayList<>();
+        for (TrackedItem item : snapshot) {
+            if (!item.error.isEmpty() || item.ignoredCurrent()) continue;
+            if (item.packageName == null || item.packageName.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updated.add(item);
+        }
+        if (updated.size() > 5) return;
+        for (TrackedItem item : updated) {
+            KeiNotify.update(this, item, installedVersion(item.packageName));
+        }
+    }
+
+    private void recountNotifyUpdates(KeiNotify.State state) {
+        state.preReleaseUpdates = 0;
+        state.stableUpdates = 0;
+        state.failed = 0;
+        for (TrackedItem item : allItems) {
+            if (!item.error.isEmpty()) {
+                state.failed++;
+                continue;
+            }
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (!VersionCompare.isNewer(item.effectiveTag(), installed)) continue;
+            if (item.ignoredCurrent()) continue;
+            if (item.preferPreRelease) {
+                state.preReleaseUpdates++;
+            } else {
+                state.stableUpdates++;
+            }
+        }
+    }
+
+    private void maybeAskNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2001);
+    }
+
+    private String notifySummary() {
+        if (!settings.superIsland) return "普通通知 · 超级岛未开启";
+        return "超级岛 " + (KeiNotify.canUseSuperIsland(this) ? "可用" : "不可用") + " · "
+                + settings.floatBehaviorLabel();
+    }
+
+    private void showDisplayModeDialog() {
+        final String[] keys = {Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK};
+        String[] labels = {
+                getString(R.string.mode_system),
+                getString(R.string.mode_light),
+                getString(R.string.mode_dark),
+        };
+        int checked = 0;
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(settings.displayMode)) checked = i;
+        }
+        showChoiceSheet(R.string.menu_display_mode, labels, checked,
+                getString(R.string.mode_hint), which -> {
+                    settings.displayMode = keys[which];
+                    settings.save(MainActivity.this);
+                    recreate();
+                });
+    }
+
+    private void showNotifySettings() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_header);
+        int pad = dp(14);
+        card.setPadding(pad, dp(12), pad, dp(12));
+
+        TextView title = new TextView(this);
+        title.setText(R.string.notify_capability);
+        title.setTextColor(Theme.accent);
+        title.setTextSize(13f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        card.addView(title);
+
+        TextView capability = new TextView(this);
+        capability.setText(KeiNotify.capabilitySummary(this));
+        capability.setTextColor(Theme.textSecondary);
+        capability.setTextSize(11.5f);
+        capability.setLineSpacing(dp(2), 1f);
+        capability.setPadding(0, dp(5), 0, 0);
+        card.addView(capability);
+
+        TextView hint = new TextView(this);
+        hint.setText(KeiNotify.canUseSuperIsland(this)
+                ? R.string.notify_hint_ok
+                : R.string.notify_hint_fallback);
+        hint.setTextColor(KeiNotify.canUseSuperIsland(this) ? Theme.good : Theme.lime);
+        hint.setTextSize(11f);
+        hint.setPadding(0, dp(5), 0, 0);
+        card.addView(hint);
+        body.addView(card);
+
+        body.addView(sectionLabel(R.string.notify_section));
+        addToggleText(body, R.string.opt_super_island, getString(R.string.opt_super_island_desc),
+                settings.superIsland, value -> {
+                    settings.superIsland = value;
+                    if (value) maybeAskNotificationPermission();
+                });
+        addSheetRow(body, R.drawable.ic_share, R.string.opt_island_float,
+                settings.floatBehaviorLabel(), v -> {
+                    dismissSheet();
+                    showFloatBehaviorDialog();
+                });
+        addToggleText(body, R.string.opt_island_bypass,
+                getString(R.string.opt_island_bypass_desc), settings.islandBypass,
+                value -> settings.islandBypass = value);
+
+        body.addView(sectionLabel(R.string.notify_system_section));
+        addSheetRow(body, R.drawable.ic_check, R.string.notify_permission_title,
+                notificationPermissionLabel(), v -> openNotificationSettings());
+        addSheetRow(body, R.drawable.ic_bell, R.string.menu_notify_test,
+                getString(R.string.notify_test_desc), v -> {
+                    dismissSheet();
+                    sendTestNotification();
+                });
+
+        showSheet(R.string.menu_notify, body, true, null);
+    }
+
+    private void showFloatBehaviorDialog() {
+        final String[] keys = {"summary_only", "start_only", "start_and_finish"};
+        String[] labels = {
+                getString(R.string.float_summary_only),
+                getString(R.string.float_start_only),
+                getString(R.string.float_start_finish),
+        };
+        int checked = 2;
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(settings.islandFloatBehavior)) checked = i;
+        }
+        showChoiceSheet(R.string.opt_island_float, labels, checked,
+                getString(R.string.float_hint), which -> {
+                    settings.islandFloatBehavior = keys[which];
+                    settings.save(MainActivity.this);
+                    toast(getString(R.string.saved) + " · " + settings.floatBehaviorLabel());
+                });
+    }
+
+    private String notificationPermissionLabel() {
+        boolean granted = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == PackageManager.PERMISSION_GRANTED;
+        return granted ? getString(R.string.notify_permission_on)
+                : getString(R.string.notify_permission_off);
+    }
+
+    private void openNotificationSettings() {
+        try {
+            Intent intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(intent);
+        } catch (Exception error) {
+            toast(error.getMessage() == null ? "无法打开通知设置" : error.getMessage());
+        }
+    }
+
+    private void sendTestNotification() {
+        final KeiNotify.State state = new KeiNotify.State();
+        state.total = Math.max(1, allItems.size());
+        state.scope = getString(R.string.scope_all, allItems.size());
+        state.scopeCompact = getString(R.string.scope_all_compact, allItems.size());
+        state.current = 0;
+        KeiNotify.progress(this, state);
+        main.postDelayed(() -> {
+            state.current = state.total;
+            state.stableUpdates = 1;
+            state.preReleaseUpdates = 0;
+            KeiNotify.completed(this, state);
+        }, 1200);
+        main.postDelayed(() -> {
+            state.failed = 1;
+            KeiNotify.completed(this, state);
+        }, 3600);
+        toast(getString(R.string.notify_test_sent));
+    }
+
+    // ------------------------------------------------------------ header
+
+    private void updateHeader() {
+        long last = TrackStore.lastCheckedAt(this);
+        checkedAtView.setText(last <= 0 ? getString(R.string.never_checked) : Format.relative(last));
+        boolean fallback = false;
+        for (TrackedItem each : allItems) {
+            if (each.atomFallback) {
+                fallback = true;
+                break;
+            }
+        }
+        sourceView.setText(fallback ? "API·兜底" : "API");
+
+        int stableTotal = 0;
+        int stableLatest = 0;
+        int preTotal = 0;
+        int preLatest = 0;
+        int failed = 0;
+
+        for (TrackedItem item : allItems) {
+            if (!item.error.isEmpty()) failed++;
+            if (!item.supported() || item.latestTag.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            boolean latest = !installed.isEmpty()
+                    && VersionCompare.sameVersion(item.effectiveTag(), installed);
+            if (item.preferPreRelease) {
+                preTotal++;
+                if (latest) preLatest++;
+            } else {
+                stableTotal++;
+                if (latest) stableLatest++;
+            }
+        }
+
+        totalView.setText(String.valueOf(allItems.size()));
+        stableView.setText(getString(R.string.stat_stable, stableLatest, stableTotal));
+        preView.setText(getString(R.string.stat_pre, preLatest, preTotal));
+        failedView.setText(getString(R.string.stat_failed, failed));
+
+        if (filterMode == FILTER_ALL) {
+            filterChipView.setVisibility(View.GONE);
+        } else {
+            filterChipView.setVisibility(View.VISIBLE);
+            filterChipView.setText(getString(R.string.filter_chip, filterLabel(), adapter.getCount()));
+        }
+    }
+
+    private void setState(String text) {
+        stateView.setText(text);
+        stateView.setTextColor(Theme.textSecondary);
+    }
+
+    private void setState(String text, int color) {
+        stateView.setText(text);
+        stateView.setTextColor(color);
+    }
+
+    // ------------------------------------------------------------ list
+
+    private void applyFilter() {
+        List<TrackedItem> visible = new ArrayList<>();
+        String needle = query.toLowerCase(Locale.ROOT);
+        for (TrackedItem item : allItems) {
+            if (!matchesFilter(item)) continue;
+            if (!needle.isEmpty() && !matchesQuery(item, needle)) continue;
+            visible.add(item);
+        }
+        Collections.sort(visible, comparator());
+        if (orderAsc) Collections.reverse(visible);
+        adapter.replace(visible);
+
+        boolean empty = visible.isEmpty();
+        emptyStateView.setVisibility(empty ? View.VISIBLE : View.GONE);
+        listView.setVisibility(empty ? View.GONE : View.VISIBLE);
+        findViewById(R.id.btnEmptyAction).setVisibility(allItems.isEmpty() ? View.VISIBLE : View.GONE);
+        if (empty && !allItems.isEmpty() && !query.isEmpty()) {
+            emptyView.setText("没有匹配「" + query + "」的条目");
+        } else if (empty) {
+            emptyView.setText(R.string.empty);
+        }
+    }
+
+    private boolean matchesFilter(TrackedItem item) {
+        switch (filterMode) {
+            case FILTER_UPDATE:
+                String installed = installedVersion(item.packageName);
+                return !installed.isEmpty() && !item.latestTag.isEmpty()
+                        && VersionCompare.isNewer(item.effectiveTag(), installed);
+            case FILTER_FAILED:
+                return !item.error.isEmpty();
+            case FILTER_PRE:
+                return item.preferPreRelease;
+            default:
+                return true;
+        }
+    }
+
+    private static boolean matchesQuery(TrackedItem item, String needle) {
+        return item.displayName().toLowerCase(Locale.ROOT).contains(needle)
+                || item.packageName.toLowerCase(Locale.ROOT).contains(needle)
+                || item.repoKey().toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private Comparator<TrackedItem> comparator() {
+        Comparator<TrackedItem> installedFirst = (a, b) -> {
+            boolean aInstalled = !installedVersion(a.packageName).isEmpty();
+            boolean bInstalled = !installedVersion(b.packageName).isEmpty();
+            if (aInstalled == bInstalled) return 0;
+            return aInstalled ? -1 : 1;
+        };
+        return installedFirst.thenComparing(primaryComparator());
+    }
+
+    private Comparator<TrackedItem> primaryComparator() {
+        if (sortMode == SORT_NAME) {
+            return (a, b) -> a.displayName().compareToIgnoreCase(b.displayName());
+        }
+        if (sortMode == SORT_UPDATE) {
+            return (a, b) -> {
+                int ra = rank(a);
+                int rb = rank(b);
+                if (ra != rb) return ra - rb;
+                return a.displayName().compareToIgnoreCase(b.displayName());
+            };
+        }
+        return (a, b) -> Long.compare(b.checkedAt, a.checkedAt);
+    }
+
+    private int rank(TrackedItem item) {
+        if (!item.error.isEmpty()) return 2;
+        String installed = installedVersion(item.packageName);
+        if (!installed.isEmpty() && !item.latestTag.isEmpty()
+                && VersionCompare.isNewer(item.effectiveTag(), installed)) {
+            return 0;
+        }
+        return 1;
+    }
+
+    private void showSortDialog() {
+        String[] labels = {
+                getString(R.string.sort_recent),
+                getString(R.string.sort_name),
+                getString(R.string.sort_update),
+        };
+        showChoiceSheet(R.string.sort_title, labels, sortMode, getString(R.string.sort_hint), which -> {
+            sortMode = which;
+            settings.sortMode = which;
+            settings.save(MainActivity.this);
+            applyFilter();
+            updateHeader();
+        });
+    }
+
+    private void showOrderDialog() {
+        String[] labels = {getString(R.string.order_asc), getString(R.string.order_desc)};
+        showChoiceSheet(R.string.menu_order, labels, orderAsc ? 0 : 1, null, which -> {
+            orderAsc = which == 0;
+            settings.orderAsc = orderAsc;
+            settings.save(MainActivity.this);
+            applyFilter();
+        });
+    }
+
+    private void showFilterDialog() {
+        String[] labels = {
+                getString(R.string.filter_all),
+                getString(R.string.filter_update),
+                getString(R.string.filter_failed),
+                getString(R.string.filter_pre),
+        };
+        showChoiceSheet(R.string.menu_filter, labels, filterMode, null, which -> {
+            filterMode = which;
+            settings.filterMode = which;
+            settings.save(MainActivity.this);
+            applyFilter();
+            updateHeader();
+        });
+    }
+
+    // ------------------------------------------------------------ menu sheet
+
+    private void showMenu() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, 0, 0, dp(10));
+        actions.addView(quickAction(R.drawable.ic_share, R.string.export_title, v -> {
+            dismissSheet();
+            exportTracking();
+        }), weightParams());
+        actions.addView(quickAction(R.drawable.ic_download, R.string.import_title, v -> {
+            dismissSheet();
+            pickFile();
+        }), weightParams());
+        actions.addView(quickAction(R.drawable.ic_star, R.string.menu_starlist, v -> {
+            dismissSheet();
+            showStarList();
+        }), weightParams());
+        body.addView(actions);
+
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_display_mode, Theme.label(settings),
+                v -> {
+                    dismissSheet();
+                    showDisplayModeDialog();
+                });
+        addSheetRow(body, R.drawable.ic_bug, R.string.menu_debug, "诊断信息与日志", v -> {
+            dismissSheet();
+            showDebug();
+        });
+        addSheetRow(body, R.drawable.ic_bell, R.string.menu_notify,
+                notifySummary(), v -> {
+                    dismissSheet();
+                    showNotifySettings();
+                });
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_permissions, Perm.summary(this), v -> {
+            dismissSheet();
+            startActivity(new Intent(this, PermissionsActivity.class));
+        });
+        addSheetRow(body, R.drawable.ic_swap, R.string.menu_sort, String.valueOf(sortLabel()), v -> {
+            dismissSheet();
+            showSortDialog();
+        });
+        addSheetRow(body, R.drawable.ic_swap, R.string.menu_order,
+                orderAsc ? getString(R.string.order_asc) : getString(R.string.order_desc), v -> {
+                    dismissSheet();
+                    showOrderDialog();
+                });
+        addSheetRow(body, R.drawable.ic_filter, R.string.menu_filter, String.valueOf(filterLabel()), v -> {
+            dismissSheet();
+            showFilterDialog();
+        });
+        addSheetRow(body, R.drawable.ic_clock, R.string.menu_history, "最近 30 次", v -> {
+            dismissSheet();
+            showHistory();
+        });
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_check_settings, "预发行 / 资源过滤", v -> {
+            dismissSheet();
+            showCheckSettings();
+        });
+        addSheetRow(body, R.drawable.ic_share, R.string.menu_fetch_mode,
+                TextUtils.isEmpty(TrackStore.token(this)) ? "未填写 · 限流自动兜底" : "已填写 · 限流自动兜底", v -> {
+                    dismissSheet();
+                    showFetchSheet();
+                });
+
+        showSheet(R.string.menu, body, false, null);
+    }
+
+    private interface IntSink {
+        void onPick(int index);
+    }
+
+    /** Same bottom-sheet grammar as the main menu: one row per option, tick on the active one. */
+    private void showChoiceSheet(int titleRes, String[] labels, int checked, String hint,
+                                 final IntSink sink) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        if (hint != null) {
+            TextView note = new TextView(this);
+            note.setText(hint);
+            note.setTextColor(Theme.textSecondary);
+            note.setTextSize(11.5f);
+            note.setPadding(dp(10), 0, dp(10), dp(6));
+            body.addView(note);
+        }
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            body.addView(choiceRow(labels[i], i == checked, v -> {
+                dismissSheet();
+                sink.onPick(index);
+            }));
+        }
+        showSheet(titleRes, body, false, null);
+    }
+
+    private View choiceRow(String label, boolean checked, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18), dp(13), dp(16), dp(13));
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(15f);
+        text.setTextColor(checked ? Theme.good : Theme.textPrimary);
+        row.addView(text, weightParams());
+        TextView mark = new TextView(this);
+        mark.setText(checked ? "\u2713" : "");
+        mark.setTextColor(Theme.good);
+        mark.setTextSize(15f);
+        row.addView(mark);
+        row.setOnClickListener(listener);
+        row.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                v.setAlpha(0.55f);
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                v.setAlpha(1f);
+            }
+            return false;
+        });
+        return row;
+    }
+
+    private CharSequence sortLabel() {
+        if (sortMode == SORT_NAME) return getString(R.string.sort_name);
+        if (sortMode == SORT_UPDATE) return getString(R.string.sort_update);
+        return getString(R.string.sort_recent);
+    }
+
+    private CharSequence filterLabel() {
+        switch (filterMode) {
+            case FILTER_UPDATE: return getString(R.string.filter_update);
+            case FILTER_FAILED: return getString(R.string.filter_failed);
+            case FILTER_PRE: return getString(R.string.filter_pre);
+            default: return getString(R.string.filter_all);
+        }
+    }
+
+    private void showHistory() {
+        List<String> history = TrackStore.history(this);
+        StringBuilder sb = new StringBuilder();
+        if (history.isEmpty()) {
+            sb.append(getString(R.string.history_empty));
+        } else {
+            int limit = Math.min(history.size(), 12);
+            for (int i = 0; i < limit; i++) {
+                String[] parts = history.get(i).split("\\|");
+                if (parts.length < 3) continue;
+                long time = 0L;
+                try {
+                    time = Long.parseLong(parts[0]);
+                } catch (NumberFormatException ignored) {
+                }
+                sb.append(Format.clock(time))
+                        .append("   成功 ").append(parts[1])
+                        .append(" · 失败 ").append(parts[2])
+                        .append('\n');
+            }
+        }
+        Ui.message(this, getString(R.string.history_title), sb.toString().trim());
+    }
+
+    private void showDebug() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("应用 com.gupdate.app 1.10.4\n");
+        sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
+        sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
+                .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
+        sb.append("上次检测 ").append(TrackStore.lastCheckedAt(this) <= 0
+                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this))).append("\n");
+        int errors = 0;
+        for (TrackedItem item : allItems) {
+            if (!item.error.isEmpty()) errors++;
+        }
+        sb.append("失败项 ").append(errors).append(" 项\n");
+        sb.append("GitHub 额度 ").append(UpdateChecker.rateSummary()).append("\n");
+        sb.append("权限 ").append(Perm.summary(this)).append("\n");
+        if (errors > 0) {
+            sb.append("\n最近错误：\n");
+            int shown = 0;
+            for (TrackedItem item : allItems) {
+                if (item.error.isEmpty()) continue;
+                sb.append("· ").append(item.displayName()).append("：").append(item.error).append('\n');
+                if (++shown >= 8) break;
+            }
+        }
+        Ui.message(this, getString(R.string.debug_title), sb.toString());
+    }
+
+    // ------------------------------------------------------------ check settings sheet
+
+    private void showCheckSettings() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        body.addView(summaryBox());
+        body.addView(sectionLabel(R.string.check_strategy));
+
+        addToggle(body, R.string.opt_prerelease_all, R.string.opt_prerelease_all_desc,
+                settings.prereleaseAll, value -> settings.prereleaseAll = value);
+        addToggle(body, R.string.opt_prerelease_sub, R.string.opt_prerelease_sub_desc,
+                settings.prereleaseSub, value -> settings.prereleaseSub = value);
+        addToggle(body, R.string.opt_aggressive, R.string.opt_aggressive_desc,
+                settings.aggressiveFilter, value -> settings.aggressiveFilter = value);
+        addToggle(body, R.string.opt_precise, R.string.opt_precise_desc,
+                settings.preciseVersion, value -> settings.preciseVersion = value);
+        addToggle(body, R.string.opt_scan_system, R.string.opt_scan_system_desc,
+                settings.scanSystem, value -> settings.scanSystem = value);
+        addToggle(body, R.string.opt_deep, R.string.opt_deep_desc,
+                settings.deepProfile, value -> settings.deepProfile = value);
+
+        showSheet(R.string.menu_check_settings, body, true, null);
+    }
+
+    private View summaryBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_header);
+        int pad = dp(14);
+        box.setPadding(pad, pad, pad, pad);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(R.string.current_settings);
+        title.setTextColor(Theme.accent);
+        title.setTextSize(16f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        titleRow.addView(title, weightParams());
+        TextView synced = new TextView(this);
+        synced.setText(R.string.settings_synced);
+        synced.setTextColor(Theme.good);
+        synced.setTextSize(11f);
+        synced.setBackgroundResource(R.drawable.bg_chip);
+        synced.setPadding(dp(9), dp(3), dp(9), dp(3));
+        titleRow.addView(synced);
+        box.addView(titleRow);
+
+        LinearLayout first = new LinearLayout(this);
+        first.setOrientation(LinearLayout.HORIZONTAL);
+        first.setPadding(0, dp(10), 0, 0);
+        first.addView(summaryCell(R.string.settings_tracked, allItems.size() + " 项"));
+        first.addView(summaryCell(R.string.settings_fetch, "API + Atom 兜底"));
+        box.addView(first);
+
+        LinearLayout second = new LinearLayout(this);
+        second.setOrientation(LinearLayout.HORIZONTAL);
+        second.setPadding(0, dp(8), 0, 0);
+        second.addView(summaryCell(R.string.settings_entry, getString(R.string.settings_registered)));
+        second.addView(summaryCell(R.string.settings_scope, "Release"));
+        box.addView(second);
+        return box;
+    }
+
+    private View summaryCell(int labelRes, String value) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setBackgroundResource(R.drawable.bg_box);
+        cell.setPadding(dp(10), dp(8), dp(10), dp(8));
+        TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setTextColor(Theme.textSecondary);
+        label.setTextSize(11f);
+        cell.addView(label);
+        TextView valueView = new TextView(this);
+        valueView.setText(value);
+        valueView.setTextColor(Theme.textPrimary);
+        valueView.setTextSize(13f);
+        valueView.setTypeface(null, android.graphics.Typeface.BOLD);
+        cell.addView(valueView);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(dp(4), 0, dp(4), 0);
+        cell.setLayoutParams(params);
+        return cell;
+    }
+
+    // ------------------------------------------------------------ fetch sheet
+
+    /**
+     * Token only. Atom is no longer a mode the user picks — the checker falls back to it by itself
+     * when the API quota is gone, so exposing it as an option only invited a wrong choice.
+     */
+    private void showFetchSheet() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        body.addView(summaryBox());
+
+        TextView explain = new TextView(this);
+        explain.setText(R.string.fetch_explain);
+        explain.setTextColor(Theme.textSecondary);
+        explain.setTextSize(12f);
+        explain.setLineSpacing(dp(3), 1f);
+        explain.setBackgroundResource(R.drawable.bg_box);
+        explain.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams explainParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        explainParams.topMargin = dp(10);
+        body.addView(explain, explainParams);
+
+        TextView tokenLabel = new TextView(this);
+        tokenLabel.setText(R.string.token_title);
+        tokenLabel.setTextColor(Theme.textSecondary);
+        tokenLabel.setTextSize(12f);
+        tokenLabel.setPadding(0, dp(12), 0, dp(6));
+        body.addView(tokenLabel);
+
+        final EditText tokenInput = new EditText(this);
+        tokenInput.setHint(R.string.token_hint);
+        tokenInput.setText(TrackStore.token(this));
+        tokenInput.setTextColor(Theme.textPrimary);
+        tokenInput.setTextSize(13f);
+        tokenInput.setSingleLine(true);
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        tokenInput.setBackgroundResource(R.drawable.bg_box);
+        tokenInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        body.addView(tokenInput);
+
+        TextView quota = new TextView(this);
+        quota.setText("当前额度：" + UpdateChecker.rateSummary());
+        quota.setTextColor(Theme.textFaint);
+        quota.setTextSize(11.5f);
+        quota.setPadding(dp(2), dp(8), 0, 0);
+        body.addView(quota);
+
+        TextView clear = new TextView(this);
+        clear.setText("清除 Token");
+        clear.setTextColor(Theme.danger);
+        clear.setTextSize(12.5f);
+        clear.setPadding(dp(2), dp(12), 0, dp(4));
+        clear.setOnClickListener(v -> {
+            tokenInput.setText("");
+            TrackStore.setToken(this, "");
+            UpdateChecker.resetBudget();
+            settings.save(this);
+            updateHeader();
+            toast("Token 已清除，将按每小时 60 次运行，超限时用 Atom 兜底");
+        });
+        body.addView(clear);
+
+        showSheet(R.string.fetch_title, body, false, () -> {
+            String value = tokenInput.getText().toString().trim();
+            boolean replaced = !value.equals(TrackStore.token(this));
+            TrackStore.setToken(this, value);
+            if (replaced) UpdateChecker.resetBudget();
+            updateHeader();
+            toast(getString(R.string.saved));
+        });
+    }
+
+    // ------------------------------------------------------------ star list
+
+    private void showStarList() {
+        startActivityForResult(new Intent(this, StarListActivity.class), REQ_STAR);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (selectionMode) {
+            exitSelection();
+            return;
+        }
+        if (!query.isEmpty()) {
+            searchInput.setText("");
+            searchInput.clearFocus();
+            hideKeyboard();
+            return;
+        }
+        if (searchInput.hasFocus()) {
+            searchInput.clearFocus();
+            hideKeyboard();
+            return;
+        }
+        if (!expanded.isEmpty()) {
+            expanded.clear();
+            adapter.notifyDataSetChanged();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager manager =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (manager != null) {
+            manager.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+    }
+
+    // ------------------------------------------------------------ multi select
+
+    private void enterSelection(TrackedItem item) {
+        selectionMode = true;
+        selection.clear();
+        if (item != null) selection.add(item.id);
+        selectionBar.setVisibility(View.VISIBLE);
+        adapter.applySelection(true, selection);
+        updateSelectionBar();
+    }
+
+    private void toggleSelection(TrackedItem item) {
+        if (!selection.remove(item.id)) selection.add(item.id);
+        if (selection.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        adapter.applySelection(true, selection);
+        updateSelectionBar();
+    }
+
+    private void selectAllVisible() {
+        boolean all = selection.size() == adapter.getCount();
+        selection.clear();
+        if (!all) {
+            for (int i = 0; i < adapter.getCount(); i++) {
+                selection.add(adapter.getItem(i).id);
+            }
+        }
+        adapter.applySelection(true, selection);
+        updateSelectionBar();
+    }
+
+    private void exitSelection() {
+        selectionMode = false;
+        selection.clear();
+        selectionBar.setVisibility(View.GONE);
+        adapter.applySelection(false, selection);
+    }
+
+    private void updateSelectionBar() {
+        selectionCountView.setText("已选 " + selection.size());
+        ((TextView) findViewById(R.id.btnSelectAll)).setText(
+                selection.size() == adapter.getCount() && adapter.getCount() > 0
+                        ? getString(R.string.select_all_off) : getString(R.string.select_all));
+    }
+
+    private List<TrackedItem> selectedItems() {
+        List<TrackedItem> picked = new ArrayList<>();
+        for (TrackedItem item : allItems) {
+            if (selection.contains(item.id)) picked.add(item);
+        }
+        return picked;
+    }
+
+    private void checkSelection() {
+        List<TrackedItem> picked = selectedItems();
+        if (picked.isEmpty()) return;
+        exitSelection();
+        startCheck(picked, false);
+    }
+
+    private void deleteSelection() {
+        final List<TrackedItem> picked = selectedItems();
+        if (picked.isEmpty()) return;
+        Ui.confirm(this, "删除跟踪项", "删除选中的 " + picked.size() + " 项？", () -> {
+            allItems.removeAll(picked);
+            TrackStore.save(this, allItems);
+            exitSelection();
+            updateHeader();
+            applyFilter();
+            showUndo("已删除 " + picked.size() + " 项", () -> {
+                allItems.addAll(picked);
+                TrackStore.save(this, allItems);
+                updateHeader();
+                applyFilter();
+            });
+        });
+    }
+
+    @Override
+    public void onStatusClick(TrackedItem item) {
+        showBindPicker(item);
+    }
+
+    // ------------------------------------------------------------ undo bar
+
+    private Runnable pendingUndo;
+    private View undoBar;
+    private final Handler undoHandler = new Handler(Looper.getMainLooper());
+
+    private void showUndo(String text, final Runnable restore) {
+        final ViewGroup root = findViewById(android.R.id.content);
+        if (undoBar != null) {
+            root.removeView(undoBar);
+            undoBar = null;
+        }
+        pendingUndo = restore;
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundResource(R.drawable.bg_dialog);
+        int pad = dp(14);
+        bar.setPadding(pad, pad, pad, pad);
+
+        TextView message = new TextView(this);
+        message.setText(text);
+        message.setTextColor(Theme.textSecondary);
+        message.setTextSize(13);
+        LinearLayout.LayoutParams messageParams =
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bar.addView(message, messageParams);
+
+        TextView action = new TextView(this);
+        action.setText(R.string.undo);
+        action.setTextColor(Theme.accent);
+        action.setTextSize(13);
+        action.setTypeface(action.getTypeface(), android.graphics.Typeface.BOLD);
+        action.setPadding(dp(10), dp(6), dp(4), dp(6));
+        action.setOnClickListener(v -> {
+            if (pendingUndo != null) pendingUndo.run();
+            hideUndo();
+        });
+        bar.addView(action);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.BOTTOM;
+        params.setMargins(dp(12), 0, dp(12), dp(16));
+        root.addView(bar, params);
+        undoBar = bar;
+        bar.setTranslationY(dp(24));
+        bar.setAlpha(0f);
+        bar.animate().translationY(0f).alpha(1f).setDuration(160).start();
+
+        undoHandler.removeCallbacksAndMessages(null);
+        undoHandler.postDelayed(this::hideUndo, 5000);
+    }
+
+    private void hideUndo() {
+        undoHandler.removeCallbacksAndMessages(null);
+        pendingUndo = null;
+        if (undoBar != null) {
+            final View bar = undoBar;
+            undoBar = null;
+            ViewGroup root = findViewById(android.R.id.content);
+            bar.animate().alpha(0f).translationY(dp(24)).setDuration(140)
+                    .withEndAction(() -> root.removeView(bar)).start();
+        }
+    }
+
+    private int indexOf(String id) {
+        for (int i = 0; i < allItems.size(); i++) {
+            if (allItems.get(i).id.equals(id)) return i;
+        }
+        return -1;
+    }
+
+    // ------------------------------------------------------------ sheet plumbing
+
+    private void showSheet(int titleRes, View body, boolean tall, final Runnable onSave) {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_sheet);
+        root.setPadding(dp(4), dp(4), dp(4), dp(12));
+
+        LinearLayout handleWrap = new LinearLayout(this);
+        handleWrap.setGravity(Gravity.CENTER);
+        handleWrap.setPadding(0, dp(7), 0, dp(3));
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(Theme.stroke);
+        handleBg.setCornerRadius(dp(2));
+        handle.setBackground(handleBg);
+        handleWrap.addView(handle, new LinearLayout.LayoutParams(dp(38), dp(4)));
+        root.addView(handleWrap);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(10), 0, dp(10), dp(6));
+
+        ImageView close = new ImageView(this);
+        close.setImageResource(R.drawable.ic_close);
+        close.setImageTintList(ColorStateList.valueOf(Theme.iconTint));
+        close.setBackgroundResource(R.drawable.bg_float);
+        close.setPadding(dp(8), dp(8), dp(8), dp(8));
+        close.setOnClickListener(v -> dismissSheet());
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+        buttonParams.setMargins(dp(4), dp(4), dp(4), dp(4));
+        head.addView(close, buttonParams);
+
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextColor(Theme.textPrimary);
+        title.setTextSize(17f);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        head.addView(title, weightParams());
+
+        ImageView done = new ImageView(this);
+        done.setImageResource(R.drawable.ic_check);
+        done.setImageTintList(ColorStateList.valueOf(Theme.accent));
+        done.setBackgroundResource(R.drawable.bg_float);
+        done.setPadding(dp(9), dp(9), dp(9), dp(9));
+        done.setOnClickListener(v -> {
+            if (onSave != null) onSave.run();
+            dismissSheet();
+        });
+        head.addView(done, buttonParams);
+        root.addView(head);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout padded = new LinearLayout(this);
+        padded.setOrientation(LinearLayout.VERTICAL);
+        padded.setPadding(dp(12), 0, dp(12), dp(4));
+        padded.addView(body);
+        scroll.addView(padded);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sheet = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        FrameLayout container = new FrameLayout(this);
+        // With targetSdk 35 the window ignores setNavigationBarColor, so the strip under the card
+        // used to be painted black by the system. The window now spans the whole screen and the
+        // card's own background covers that strip; the scrim is drawn in-window instead of using
+        // FLAG_DIM_BEHIND, which a full-screen window cannot dim against.
+        container.setBackgroundColor(0x8C000000);
+        FrameLayout.LayoutParams rootParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        rootParams.gravity = Gravity.BOTTOM;
+        container.addView(root, rootParams);
+        container.setOnClickListener(v -> dismissSheet());
+        root.setClickable(true);
+        sheet.setContentView(container);
+
+        Window window = sheet.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM);
+            window.setNavigationBarColor(Theme.surface);
+            if (Build.VERSION.SDK_INT >= 28) {
+                window.setNavigationBarDividerColor(Color.TRANSPARENT);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+            } else {
+                window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            }
+        }
+
+        final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.84f);
+        // Padding stays inside the rounded card, so the card keeps painting the navigation strip
+        // while the content sits above the gesture bar.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int bottom = insets.getSystemWindowInsetBottom();
+            v.setPadding(dp(4), dp(4), dp(4), Math.max(bottom + dp(6), dp(12)));
+            return insets;
+        });
+
+        sheet.show();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        root.post(() -> capSheet(root, head, scroll, maxHeight, tall));
+    }
+
+    /**
+     * Keeps a sheet inside the screen. Before this the menu simply grew past the bottom edge and the
+     * last rows could not be reached; the content now scrolls instead of being clipped.
+     */
+    private void capSheet(LinearLayout root, View head, ScrollView scroll, int maxHeight,
+                          boolean tall) {
+        if (scroll == null) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) scroll.getLayoutParams();
+        int overhead = root.getPaddingTop() + root.getPaddingBottom() + head.getHeight() + dp(10);
+        int available = Math.max(dp(200), maxHeight - overhead);
+        View content = scroll.getChildAt(0);
+        int contentHeight = content == null ? 0 : content.getHeight();
+        int target;
+        if (tall) {
+            target = available;
+        } else if (contentHeight > available) {
+            target = available;
+        } else {
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            scroll.setLayoutParams(params);
+            return;
+        }
+        params.height = target;
+        scroll.setLayoutParams(params);
+    }
+
+    private void dismissSheet() {
+        if (sheet != null && sheet.isShowing()) {
+            sheet.dismiss();
+        }
+        sheet = null;
+    }
+
+    private View quickAction(int iconRes, int labelRes, View.OnClickListener listener) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(0, dp(10), 0, dp(10));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(Theme.textPrimary));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+        iconParams.gravity = Gravity.CENTER;
+        box.addView(icon, iconParams);
+        TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setTextColor(Theme.textSecondary);
+        label.setTextSize(11.5f);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, dp(6), 0, 0);
+        box.addView(label);
+        box.setOnClickListener(listener);
+        return box;
+    }
+
+    private void addSheetRow(LinearLayout parent, int iconRes, int titleRes, String subtitle,
+                             View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(10), dp(8), dp(10));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(Theme.textSecondary));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+        iconParams.setMargins(dp(4), 0, dp(14), 0);
+        row.addView(icon, iconParams);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextColor(Theme.textPrimary);
+        title.setTextSize(15f);
+        texts.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextColor(Theme.textSecondary);
+        sub.setTextSize(11.5f);
+        sub.setPadding(0, dp(2), 0, 0);
+        texts.addView(sub);
+        row.addView(texts, weightParams());
+
+        TextView arrow = new TextView(this);
+        arrow.setText("\u203a");
+        arrow.setTextColor(Theme.textFaint);
+        arrow.setTextSize(18f);
+        row.addView(arrow);
+
+        row.setOnClickListener(listener);
+        row.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                v.setAlpha(0.55f);
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                v.setAlpha(1f);
+            }
+            return false;
+        });
+        parent.addView(row);
+    }
+
+    private void addToggle(LinearLayout parent, int titleRes, int descRes, boolean value,
+                           final BoolSink sink) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(12), dp(4), dp(12));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextColor(Theme.textPrimary);
+        title.setTextSize(15f);
+        texts.addView(title);
+        TextView desc = new TextView(this);
+        desc.setText(descRes);
+        desc.setTextColor(Theme.textSecondary);
+        desc.setTextSize(11.5f);
+        desc.setLineSpacing(dp(2), 1f);
+        desc.setPadding(0, dp(3), 0, 0);
+        texts.addView(desc);
+        row.addView(texts, weightParams());
+
+        Switch toggle = new Switch(this);
+        toggle.setChecked(value);
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            sink.set(checked);
+            settings.save(this);
+        });
+        row.addView(toggle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row);
+    }
+
+    private void addToggleText(LinearLayout parent, int titleRes, CharSequence descText,
+                               boolean value, final BoolSink sink) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(12), dp(4), dp(12));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextColor(Theme.textPrimary);
+        title.setTextSize(15f);
+        texts.addView(title);
+        TextView desc = new TextView(this);
+        desc.setText(descText);
+        desc.setTextColor(Theme.textSecondary);
+        desc.setTextSize(11.5f);
+        desc.setLineSpacing(dp(2), 1f);
+        desc.setPadding(0, dp(3), 0, 0);
+        texts.addView(desc);
+        row.addView(texts, weightParams());
+
+        Switch toggle = new Switch(this);
+        toggle.setChecked(value);
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            sink.set(checked);
+            settings.save(this);
+        });
+        row.addView(toggle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row);
+    }
+
+    private interface BoolSink {
+        void set(boolean value);
+    }
+
+    private TextView sectionLabel(int textRes) {
+        TextView label = new TextView(this);
+        label.setText(textRes);
+        label.setTextColor(Theme.textPrimary);
+        label.setTextSize(16f);
+        label.setTypeface(null, android.graphics.Typeface.BOLD);
+        label.setPadding(dp(2), dp(12), 0, dp(4));
+        return label;
+    }
+
+    private LinearLayout.LayoutParams weightParams() {
+        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    // ------------------------------------------------------------ row actions
+
+    @Override
+    public void onCheck(TrackedItem item) {
+        List<TrackedItem> one = new ArrayList<>();
+        one.add(item);
+        startCheck(one, true);
+    }
+
+    @Override
+    public void onMore(final TrackedItem item, View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, R.string.menu_open_repo);
+        menu.getMenu().add(0, 2, 1, R.string.menu_copy);
+        menu.getMenu().add(0, 3, 2, R.string.menu_copy_pkg);
+        if (!item.assets.isEmpty()) {
+            menu.getMenu().add(0, 7, 3, R.string.menu_probe);
+        }
+        if (item.ignoredCurrent()) {
+            menu.getMenu().add(0, 9, 4, "取消忽略 " + item.effectiveTag());
+        } else if (!item.latestTag.isEmpty()) {
+            menu.getMenu().add(0, 8, 4, "忽略 " + item.effectiveTag());
+        }
+        menu.getMenu().add(0, 5, 4, R.string.menu_bind);
+        if (!TextUtils.isEmpty(item.packageName)) {
+            menu.getMenu().add(0, 6, 4, R.string.menu_unbind);
+        }
+        menu.getMenu().add(0, 4, 5, R.string.menu_remove);
+        menu.setOnMenuItemClickListener(entry -> {
+            switch (entry.getItemId()) {
+                case 1:
+                    openUrl(item.repoUrl);
+                    return true;
+                case 2:
+                    copy(item.repoKey());
+                    return true;
+                case 3:
+                    if (TextUtils.isEmpty(item.packageName)) {
+                        toast("这条没有包名");
+                    } else {
+                        copy(item.packageName);
+                    }
+                    return true;
+                case 7:
+                    probeAssetPackage(item);
+                    return true;
+                case 8:
+                    item.ignoredTag = item.effectiveTag();
+                    TrackStore.save(MainActivity.this, allItems);
+                    adapter.notifyDataSetChanged();
+                    updateHeader();
+                    toast("已忽略 " + item.ignoredTag + "，出现新版本会重新提示");
+                    return true;
+                case 9:
+                    item.ignoredTag = "";
+                    TrackStore.save(MainActivity.this, allItems);
+                    adapter.notifyDataSetChanged();
+                    updateHeader();
+                    toast("已取消忽略");
+                    return true;
+                case 5:
+                    showBindPicker(item);
+                    return true;
+                case 6:
+                    item.packageName = "";
+                    item.pkgMatch = "";
+                    TrackStore.save(MainActivity.this, allItems);
+                    adapter.notifyDataSetChanged();
+                    updateHeader();
+                    toast(getString(R.string.bind_cleared));
+                    return true;
+                case 4:
+                    confirmRemove(item);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        menu.show();
+    }
+
+    @Override
+    public void onExpandToggle(TrackedItem item) {
+        boolean open = !expanded.contains(item.id);
+        if (open) {
+            expanded.add(item.id);
+        } else {
+            expanded.remove(item.id);
+        }
+        adapter.setExpanded(item.id, open);
+        updateHeader();
+    }
+
+    @Override
+    public void onOpenRelease(TrackedItem item) {
+        openUrl(item.effectiveUrl());
+    }
+
+    @Override
+    public void onOpenAsset(TrackedItem item, TrackedItem.Asset asset) {
+        openUrl(asset.url);
+    }
+
+    @Override
+    public void onDownloadAsset(TrackedItem item, TrackedItem.Asset asset) {
+        downloadAsset(item, asset);
+    }
+
+    /** Built-in download via DownloadManager; the receiver below prompts to install when done. */
+    private void downloadAsset(TrackedItem item, TrackedItem.Asset asset) {
+        String name = asset.name == null ? "" : asset.name.toLowerCase(Locale.ROOT);
+        if (!name.endsWith(".apk")) {
+            toast("这个文件不是 APK，交给浏览器处理");
+            openUrl(asset.url);
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 29
+                && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 2002);
+            toast("需要存储权限才能下载，请再点一次下载");
+            return;
+        }
+        if (!Perm.install(this)) {
+            pendingDownloadItem = item;
+            pendingDownloadAsset = asset;
+            Ui.confirm(this, "需要安装授权",
+                    "系统还没允许 G-Update 安装应用，先开启再继续下载？",
+                    () -> Perm.openInstallSettings(this));
+            return;
+        }
+        pendingDownloadItem = null;
+        pendingDownloadAsset = null;
+        long id = DownloadHelper.enqueue(this, asset,
+                item.displayName() + " · " + Format.size(asset.size));
+        if (id == DownloadHelper.NOT_OURS) {
+            toast("无法创建下载任务，改用浏览器");
+            openUrl(asset.url);
+            return;
+        }
+        pendingDownloads.put(id, item.displayName());
+        toast("已加入下载，完成后会提示安装");
+    }
+
+    private void confirmRemove(final TrackedItem item) {
+        Ui.confirm(this, getString(R.string.remove_title),
+                getString(R.string.remove_message, item.displayName()), () -> {
+                    allItems.remove(item);
+                    TrackStore.save(MainActivity.this, allItems);
+                    updateHeader();
+                    applyFilter();
+                    showUndo(getString(R.string.deleted_undo, item.displayName()), () -> {
+                        allItems.add(item);
+                        TrackStore.save(MainActivity.this, allItems);
+                        updateHeader();
+                        applyFilter();
+                    });
+                });
+    }
+
+    // ------------------------------------------------------------ downloads
+
+    private void registerDownloadReceiver() {
+        downloadReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, Intent intent) {
+                if (!android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE
+                        .equals(intent.getAction())) {
+                    return;
+                }
+                long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
+                        DownloadHelper.NOT_OURS);
+                if (!pendingDownloads.containsKey(id)) return;
+                final String label = pendingDownloads.remove(id);
+                if (!DownloadHelper.isFinished(MainActivity.this, id)) {
+                    toast("下载失败：" + label);
+                    return;
+                }
+                Ui.confirm(MainActivity.this, "下载完成",
+                        (label == null ? "安装包" : label) + " 已下载，现在安装？",
+                        () -> {
+                            if (!DownloadHelper.install(MainActivity.this, id)) {
+                                toast("无法启动安装器，请到下载目录手动安装");
+                            }
+                        });
+            }
+        };
+        android.content.IntentFilter filter =
+                new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        Intent sticky;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            sticky = registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            sticky = registerReceiver(downloadReceiver, filter);
+        }
+        if (sticky != null) {
+            long id = sticky.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
+                    DownloadHelper.NOT_OURS);
+            if (pendingDownloads.containsKey(id)) {
+                pendingDownloads.remove(id);
+                DownloadHelper.install(this, id);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private String installedVersion(String packageName) {
+        if (packageName == null || packageName.trim().isEmpty()) return "";
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(packageName.trim(), 0);
+            return info.versionName == null ? "" : info.versionName;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private void openUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            toast("这条还没有链接");
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException error) {
+            toast("没有可以打开链接的应用");
+        }
+    }
+
+    private void copy(String text) {
+        ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (manager == null) return;
+        manager.setPrimaryClip(ClipData.newPlainText("kei", text));
+        toast(getString(R.string.copied));
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private String readUri(Uri uri) throws IOException {
+        InputStream input = getContentResolver().openInputStream(uri);
+        if (input == null) {
+            throw new IOException("无法打开文件");
+        }
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        long total = 0L;
+        int read;
+        try {
+            while ((read = input.read(chunk)) > 0) {
+                total += read;
+                if (total > MAX_IMPORT_BYTES) {
+                    throw new IOException("文件过大");
+                }
+                buffer.write(chunk, 0, read);
+            }
+        } finally {
+            input.close();
+        }
+        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static String messageOf(Exception error) {
+        String message = error.getMessage();
+        return message == null || message.isEmpty() ? error.getClass().getSimpleName() : message;
+    }
+}

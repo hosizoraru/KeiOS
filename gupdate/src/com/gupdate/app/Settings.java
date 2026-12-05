@@ -1,0 +1,107 @@
+package com.gupdate.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONObject;
+
+/** Persisted user preferences for the check pipeline and the list presentation. */
+final class Settings {
+
+    private static final String PREFS = "kei_update";
+    private static final String KEY = "settings_v2";
+
+    boolean prereleaseAll = true;
+    boolean prereleaseSub = true;
+    boolean aggressiveFilter = true;
+    boolean preciseVersion = false;
+    boolean scanSystem = false;
+    boolean deepProfile = false;
+
+    /** "api" or "atom". */
+    /** off / 1h / 3h / 6h / 12h / 24h */
+    String downloader = "系统浏览器";
+    /** system / light / dark */
+    String displayMode = "system";
+
+    /** 0 = 最近检测, 1 = 名称, 2 = 更新优先 — same order as the sort sheet. */
+    int sortMode = 0;
+    boolean orderAsc = false;
+    /** 0 = 全部, 1 = 有更新, 2 = 失败, 3 = 预发行 — same order as the filter sheet. */
+    int filterMode = 0;
+
+    /** Super Island (HyperOS Focus notification). Off by default, same as the original. */
+    boolean superIsland = false;
+    /** summary_only / start_only / start_and_finish — same three values as the original. */
+    String islandFloatBehavior = "start_and_finish";
+    /** Build the island payload even when the capability signals are missing. */
+    boolean islandBypass = false;
+
+    boolean firstFloat() {
+        return !"summary_only".equals(islandFloatBehavior);
+    }
+
+    boolean finishFloat() {
+        return "start_and_finish".equals(islandFloatBehavior);
+    }
+
+    String floatBehaviorLabel() {
+        switch (islandFloatBehavior) {
+            case "summary_only": return "只在控制台留卡片";
+            case "start_only": return "只在开始时弹出";
+            default: return "开始和结束都弹出";
+        }
+    }
+
+    static Settings load(Context context) {
+        Settings settings = new Settings();
+        String raw = prefs(context).getString(KEY, "");
+        if (raw == null || raw.isEmpty()) return settings;
+        try {
+            JSONObject o = new JSONObject(raw);
+            settings.prereleaseAll = o.optBoolean("prereleaseAll", true);
+            settings.prereleaseSub = o.optBoolean("prereleaseSub", true);
+            settings.aggressiveFilter = o.optBoolean("aggressiveFilter", true);
+            settings.preciseVersion = o.optBoolean("preciseVersion", false);
+            settings.scanSystem = o.optBoolean("scanSystem", false);
+            settings.deepProfile = o.optBoolean("deepProfile", false);
+            settings.downloader = o.optString("downloader", "系统浏览器");
+            settings.displayMode = o.optString("displayMode", "system");
+            settings.sortMode = o.optInt("sortMode", 0);
+            settings.orderAsc = o.optBoolean("orderAsc", false);
+            settings.filterMode = o.optInt("filterMode", 0);
+            settings.superIsland = o.optBoolean("superIsland", false);
+            settings.islandFloatBehavior = o.optString("islandFloatBehavior",
+                    o.optBoolean("islandFloat", true) ? "start_and_finish" : "summary_only");
+            settings.islandBypass = o.optBoolean("islandBypass", false);
+        } catch (Exception ignored) {
+        }
+        return settings;
+    }
+
+    void save(Context context) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("prereleaseAll", prereleaseAll);
+            o.put("prereleaseSub", prereleaseSub);
+            o.put("aggressiveFilter", aggressiveFilter);
+            o.put("preciseVersion", preciseVersion);
+            o.put("scanSystem", scanSystem);
+            o.put("deepProfile", deepProfile);
+            o.put("downloader", downloader);
+            o.put("displayMode", displayMode);
+            o.put("sortMode", sortMode);
+            o.put("orderAsc", orderAsc);
+            o.put("filterMode", filterMode);
+            o.put("superIsland", superIsland);
+            o.put("islandFloatBehavior", islandFloatBehavior);
+            o.put("islandBypass", islandBypass);
+            prefs(context).edit().putString(KEY, o.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+}
