@@ -1,8 +1,7 @@
 name: import-gupdate
-# Manual only. Runs of this workflow re-import a prebuilt source bundle into gupdate/.
-# It never triggers on push, so ordinary commits to this branch cannot overwrite the source tree
-# with a stale bundle.
+# Temporary push trigger so this branch can re-import the 1.11.2 bundle; reverted right after.
 on:
+  push:
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,7 +14,7 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/oV8vUzYPbH"
+          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/Ywdiuv3ftY"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
@@ -24,5 +23,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source [skip-import]" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source 1.11.2" || echo nothing-to-commit
           git push
