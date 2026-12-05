@@ -2,9 +2,9 @@
 
 只做一件事的 Android App：盯着 GitHub 仓库，告诉你跟的软件出了新版本。
 
-从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 175 KB。
+从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 180 KB。
 
-- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.4
+- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.12.5
 - 与 KeiOS 导出文件双向互通：`keios-github-tracks-yyMMdd-HHmm.json`
 
 ## 功能
@@ -33,13 +33,22 @@ bash build.sh
 ```
 src/com/gupdate/app/   28 个类，无第三方依赖
 res/                   布局、drawable、深浅两套颜色 token
+test/                  纯 JVM 测试（版本比较、StarList 分类器）
 AndroidManifest.xml
 build.sh
 docs/说明.md           逐版本变更与取舍理由
+LICENSE / NOTICE       Apache-2.0，衍生自 KeiOS
+```
+
+`build.sh` 顶部三个路径可用环境变量覆盖（`JAVA_HOME`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、签名口令 `GUPDATE_KS_PASS`），`GUPDATE_UNSIGNED=1` 只出未签名包。逻辑测试不依赖 Android SDK：
+
+```
+bash test/run.sh
 ```
 
 ## 已知问题
 
-- 日期后缀型 tag（`v2.6.0-20240101`）会永久报可更新，尚未修。
-- Atom 兜底期间拿不到预发布标记与附件。
-- 界面无真机验证，浅色模式风险最高。
+- Atom 兜底期间拿不到预发布标记、安装包附件与变更说明，项目只靠 prerelease 发版时会被当成稳定版判断。
+- 私有仓库的安装包下载成问题：DownloadManager 带不了 `Authorization`，这类资产会 404。
+- 绑定「已安装应用」依赖 `QUERY_ALL_PACKAGES`；上架 Google Play 会被重点审核。
+- 界面与交互没有自动化验证（构建机无设备），浅色模式风险最高。

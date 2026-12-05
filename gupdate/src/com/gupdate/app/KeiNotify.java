@@ -26,6 +26,8 @@ import java.lang.reflect.Method;
  */
 final class KeiNotify {
 
+    private static final int FIRST_ITEM_ID = 40001;
+
     static final String CHANNEL_ID = "github_refresh_channel_v2";
     static final int NOTIFICATION_ID = 38990;
     static final String ACTION_DISMISS = "com.gupdate.app.DISMISS_NOTIFICATION";
@@ -108,7 +110,7 @@ final class KeiNotify {
             return;
         }
         ensureChannel(context);
-        int id = itemNotificationId(item);
+        int id = itemNotificationId(context, item);
         Intent intent = openApp(context);
         intent.putExtra("focus_id", item.id);
         PendingIntent content = PendingIntent.getActivity(context, id, intent,
@@ -134,14 +136,38 @@ final class KeiNotify {
         }
     }
 
-    static int itemNotificationId(TrackedItem item) {
-        int hash = item.id == null ? 0 : item.id.hashCode();
-        return 39000 + (Math.abs(hash) % 400);
+    /**
+     * Notification ids used to be {@code 39000 + hash % 400}, which collides: with 50 tracked repos
+     * two of them share an id about 95% of the time, and the second notification overwrites the
+     * first. Allocate once per repo, keep the mapping on disk, never reuse a number.
+     */
+    static int itemNotificationId(Context context, TrackedItem item) {
+        String key = item.id;
+        if (key == null || key.isEmpty()) key = item.owner + "/" + item.repo;
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("notify_ids", Context.MODE_PRIVATE);
+        org.json.JSONObject map;
+        try {
+            map = new org.json.JSONObject(prefs.getString("map", "{}"));
+        } catch (Exception broken) {
+            map = new org.json.JSONObject();
+        }
+        int existing = map.optInt(key, 0);
+        if (existing >= FIRST_ITEM_ID) return existing;
+        int next = prefs.getInt("next", FIRST_ITEM_ID);
+        if (next < FIRST_ITEM_ID || next > 49999) next = FIRST_ITEM_ID;
+        try {
+            map.put(key, next);
+        } catch (Exception ignored) {
+            return next;
+        }
+        prefs.edit().putString("map", map.toString()).putInt("next", next + 1).apply();
+        return next;
     }
 
     static void clearItem(Context context, TrackedItem item) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager != null) manager.cancel(itemNotificationId(item));
+        if (manager != null) manager.cancel(itemNotificationId(context, item));
     }
 
     static void cancel(Context context) {

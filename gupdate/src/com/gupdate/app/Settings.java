@@ -84,7 +84,8 @@ final class Settings {
                     if (!key.isEmpty()) settings.starIgnored.add(key);
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            Crash.note(context, "设置读取失败，用默认值：" + error);
         }
         return settings;
     }
@@ -110,7 +111,8 @@ final class Settings {
             for (String key : starIgnored) ignored.put(key);
             o.put("starIgnored", ignored);
             prefs(context).edit().putString(KEY, o.toString()).apply();
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            Crash.note(context, "设置保存失败：" + error);
         }
     }
 

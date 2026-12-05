@@ -1453,7 +1453,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.4\n");
+        sb.append("应用 com.gupdate.app 1.12.5\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2370,7 +2370,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
         Intent sticky;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            sticky = registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED);
+            sticky = registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             sticky = registerReceiver(downloadReceiver, filter);
         }

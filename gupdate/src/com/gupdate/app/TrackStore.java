@@ -34,8 +34,9 @@ final class TrackStore {
             for (int i = 0; i < array.length(); i++) {
                 items.add(TrackedItem.fromJson(array.getJSONObject(i)));
             }
-        } catch (Exception ignored) {
+        } catch (Exception error) {
             // A corrupted blob must not block startup; the next save rewrites it.
+            Crash.note(context, "跟踪列表读取失败，按空列表继续：" + error);
         }
         return items;
     }
@@ -45,7 +46,8 @@ final class TrackStore {
         for (TrackedItem item : items) {
             try {
                 array.put(item.toJson());
-            } catch (Exception ignored) {
+            } catch (Exception error) {
+                Crash.note(context, "条目序列化失败，已跳过：" + error);
             }
         }
         prefs(context).edit().putString(KEY_ITEMS, array.toString()).apply();

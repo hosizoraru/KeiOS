@@ -63,7 +63,8 @@ final class HttpCache {
             entry.put("body", body);
             root.put(key, entry);
             dirty = true;
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            Crash.note(context, "缓存条目写入失败：" + error);
         }
     }
 

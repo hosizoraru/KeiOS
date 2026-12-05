@@ -20,6 +20,7 @@ import java.util.Locale;
 final class Crash {
 
     private static final String FILE = "crash-last.log";
+    private static final String NOTES = "errors.log";
     private static final int MAX_CHARS = 8 * 1024;
 
     private Crash() {
@@ -47,7 +48,26 @@ final class Crash {
     }
 
     private static void write(Context context, String text) throws Exception {
-        FileOutputStream out = new FileOutputStream(new File(context.getFilesDir(), FILE), false);
+        writeFile(new File(context.getFilesDir(), FILE), text);
+    }
+
+    /** Swallowed errors land here instead of vanishing; the debug page shows them. */
+    static void note(Context context, String what) {
+        try {
+            File file = new File(context.getFilesDir(), NOTES);
+            String old = file.isFile() ? readFile(file) : "";
+            String line = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date())
+                    + "  " + what + "\n";
+            String merged = old + line;
+            if (merged.length() > MAX_CHARS) merged = merged.substring(merged.length() - MAX_CHARS);
+            writeFile(file, merged);
+        } catch (Throwable ignored) {
+            // diagnostics must never break the caller
+        }
+    }
+
+    private static void writeFile(File file, String text) throws Exception {
+        FileOutputStream out = new FileOutputStream(file, false);
         try {
             out.write(text.getBytes(StandardCharsets.UTF_8));
             out.flush();
@@ -56,10 +76,7 @@ final class Crash {
         }
     }
 
-    /** The last recorded stack trace, or an empty string when nothing has crashed. */
-    static String latest(Context context) {
-        File file = new File(context.getFilesDir(), FILE);
-        if (!file.isFile()) return "";
+    private static String readFile(File file) {
         FileInputStream in = null;
         try {
             in = new FileInputStream(file);
@@ -70,8 +87,7 @@ final class Crash {
                 buffer.write(chunk, 0, read);
                 if (buffer.size() > MAX_CHARS) break;
             }
-            String text = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
-            return text.length() > MAX_CHARS ? text.substring(0, MAX_CHARS) : text;
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
         } catch (Exception error) {
             return "";
         } finally {
@@ -84,7 +100,24 @@ final class Crash {
         }
     }
 
+    /** The last crash plus the recent swallowed-error notes, or an empty string. */
+    static String latest(Context context) {
+        String crash = readFile(new File(context.getFilesDir(), FILE));
+        String notes = readFile(new File(context.getFilesDir(), NOTES));
+        StringBuilder text = new StringBuilder();
+        if (!crash.isEmpty()) {
+            text.append(crash.trim());
+        }
+        if (!notes.isEmpty()) {
+            if (text.length() > 0) text.append("\n\n— 最近问题 —\n");
+            text.append(notes.trim());
+        }
+        String result = text.toString();
+        return result.length() > MAX_CHARS ? result.substring(0, MAX_CHARS) : result;
+    }
+
     static void clear(Context context) {
         new File(context.getFilesDir(), FILE).delete();
+        new File(context.getFilesDir(), NOTES).delete();
     }
 }

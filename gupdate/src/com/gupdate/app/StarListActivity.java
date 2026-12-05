@@ -410,21 +410,6 @@ public final class StarListActivity extends Activity {
         return params;
     }
 
-    private TextView action(String text, View.OnClickListener listener) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(12);
-        view.setTextColor(Theme.accent);
-        view.setPadding(dp(8), dp(8), dp(8), dp(8));
-        view.setOnClickListener(listener);
-        return view;
-    }
-
-    private LinearLayout.LayoutParams actionParams() {
-        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
-
     private View buildBottomBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
