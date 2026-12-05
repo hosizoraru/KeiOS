@@ -1,12 +1,8 @@
 name: release
-# Publishes whatever TAG/APK_URL/SRC_URL below point at. Normally manual only, so an
-# ordinary commit cannot try to re-publish an existing tag; the ci/trigger path is
-# switched on temporarily when a release has to be fired from here.
+# Manual only: publishes whatever TAG/APK_URL/SRC_URL below point at.
+# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ci/trigger
 permissions:
   contents: write
 jobs:
