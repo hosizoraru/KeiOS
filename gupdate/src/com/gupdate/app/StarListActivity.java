@@ -60,6 +60,8 @@ public final class StarListActivity extends Activity {
     private boolean loading = false;
 
     private EditText input;
+    private EditText search;
+    private String query = "";
     private TextView tokenHint;
     private TextView loadButton;
     private TextView status;
@@ -78,8 +80,9 @@ public final class StarListActivity extends Activity {
         settings = Settings.load(this);
         token = TrackStore.token(this);
 
-        qualityFilter.add(StarCandidate.Q_ANDROID);
-        qualityFilter.add(StarCandidate.Q_REVIEW);
+        // Only apps by default: a starred list is mostly not apps, and showing everything first
+        // is what made the importer unusable.
+        qualityFilter.add(StarCandidate.Q_APP);
 
         for (TrackedItem item : TrackStore.load(this)) {
             trackedKeys.add((item.owner + "/" + item.repo).toLowerCase(Locale.ROOT));
@@ -113,6 +116,7 @@ public final class StarListActivity extends Activity {
         root.addView(buildSourceRow());
         root.addView(buildInputRow());
         root.addView(buildLoadButton());
+        root.addView(buildSearchRow());
         root.addView(buildStatus());
         root.addView(buildQualityChips());
         root.addView(buildFilterChips());
@@ -226,6 +230,39 @@ public final class StarListActivity extends Activity {
         return loadButton;
     }
 
+    /** Search by owner/repo, description or topic — the fastest way through a 500-row list. */
+    private View buildSearchRow() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(8), dp(14), 0);
+
+        search = new EditText(this);
+        search.setHint("搜索仓库名 / 描述 / topic");
+        search.setHintTextColor(Theme.textFaint);
+        search.setTextColor(Theme.textPrimary);
+        search.setTextSize(13);
+        search.setSingleLine(true);
+        search.setBackground(round(Theme.card, Theme.stroke, 12, 1));
+        search.setPadding(dp(12), dp(9), dp(12), dp(9));
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                query = s.toString().trim().toLowerCase(Locale.ROOT);
+                renderList();
+            }
+        });
+        box.addView(search);
+        return box;
+    }
+
     private View buildStatus() {
         status = new TextView(this);
         status.setTextSize(12);
@@ -252,7 +289,7 @@ public final class StarListActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(14), 0, dp(14), 0);
-        String[] names = {"Android/APK", "待确认", "其他平台", "归档/Fork"};
+        String[] names = {"App", "待确认", "非 App", "归档"};
         for (int i = 0; i < names.length; i++) {
             final int quality = i;
             TextView chip = new TextView(this);
@@ -309,7 +346,7 @@ public final class StarListActivity extends Activity {
 
         row.addView(action("选择推荐", v -> {
             for (StarCandidate candidate : visible) {
-                if (!candidate.tracked && candidate.quality == StarCandidate.Q_ANDROID) {
+                if (!candidate.tracked && candidate.quality == StarCandidate.Q_APP) {
                     candidate.selected = true;
                 }
             }
@@ -331,6 +368,19 @@ public final class StarListActivity extends Activity {
 
         TextView verify = action("验证 APK", v -> verifySelected());
         row.addView(verify, actionParams());
+
+        row.addView(action("恢复忽略", v -> {
+            if (settings.starIgnored.isEmpty()) {
+                toast("没有被忽略的仓库");
+                return;
+            }
+            int size = settings.starIgnored.size();
+            settings.starIgnored.clear();
+            settings.save(this);
+            refreshChips();
+            renderList();
+            toast("已恢复 " + size + " 个仓库");
+        }), actionParams());
 
         TextView conflict = action("跳过已追踪", v -> {
             includeTracked = !includeTracked;
@@ -423,9 +473,9 @@ public final class StarListActivity extends Activity {
                     ? roundWithStroke(Theme.soft, Theme.accent, 10)
                     : roundSet(Theme.soft));
         }
-        int[] qualities = {StarCandidate.Q_ANDROID, StarCandidate.Q_REVIEW,
+        int[] qualities = {StarCandidate.Q_APP, StarCandidate.Q_MAYBE,
                 StarCandidate.Q_OTHER, StarCandidate.Q_ARCHIVED};
-        String[] names = {"Android/APK", "待确认", "其他平台", "归档/Fork"};
+        String[] names = {"App", "待确认", "非 App", "归档"};
         for (int i = 0; i < qualityChips.length; i++) {
             int count = countQuality(qualities[i]);
             boolean active = qualityFilter.contains(qualities[i]);
@@ -436,8 +486,9 @@ public final class StarListActivity extends Activity {
                     : roundSet(Theme.soft));
         }
         int selected = 0;
+        int ignored = settings.starIgnored.size();
         for (StarCandidate candidate : all) if (candidate.selected) selected++;
-        countLabel.setText("已选 " + selected + " / " + all.size());
+        countLabel.setText("已选 " + selected + " / " + (all.size() - ignored));
         importButton.setEnabled(selected > 0);
         importButton.setAlpha(selected > 0 ? 1f : 0.5f);
         importButton.setText(selected > 0 ? "导入 " + selected + " 项" : "导入已选");
@@ -471,7 +522,8 @@ public final class StarListActivity extends Activity {
 
     private int qualityColor(int quality) {
         switch (quality) {
-            case StarCandidate.Q_ANDROID: return Theme.good;
+            case StarCandidate.Q_APP: return Theme.good;
+            case StarCandidate.Q_MAYBE: return Theme.accent;
             case StarCandidate.Q_OTHER: return Theme.textSecondary;
             case StarCandidate.Q_ARCHIVED: return Theme.danger;
             default: return Theme.accent;
@@ -480,8 +532,30 @@ public final class StarListActivity extends Activity {
 
     private int countQuality(int quality) {
         int count = 0;
-        for (StarCandidate candidate : all) if (candidate.quality == quality) count++;
+        for (StarCandidate candidate : all) {
+            if (candidate.quality != quality) continue;
+            if (isIgnored(candidate)) continue;
+            count++;
+        }
         return count;
+    }
+
+    private boolean isIgnored(StarCandidate candidate) {
+        return settings.starIgnored.contains(candidate.fullName().toLowerCase(Locale.ROOT));
+    }
+
+    private void toggleIgnore(StarCandidate candidate) {
+        String key = candidate.fullName().toLowerCase(Locale.ROOT);
+        if (!settings.starIgnored.remove(key)) {
+            settings.starIgnored.add(key);
+            candidate.selected = false;
+            toast("已忽略 " + candidate.fullName() + "，可用「恢复忽略」找回");
+        } else {
+            toast("已恢复 " + candidate.fullName());
+        }
+        settings.save(this);
+        refreshChips();
+        renderList();
     }
 
     // ------------------------------------------------------------ load
@@ -538,12 +612,18 @@ public final class StarListActivity extends Activity {
         for (StarCandidate candidate : all) {
             candidate.tracked = trackedKeys.contains(candidate.fullName().toLowerCase(Locale.ROOT));
             if (!candidate.tracked) importable++;
-            if (!candidate.tracked && candidate.quality == StarCandidate.Q_ANDROID) {
+            if (!candidate.tracked && candidate.quality == StarCandidate.Q_APP) {
                 candidate.selected = true;
             }
         }
-        status.setText("读取 " + all.size() + " 个仓库，可导入 " + importable
-                + " 个，已追踪 " + (all.size() - importable) + " 个。");
+        int apps = countQuality(StarCandidate.Q_APP);
+        int maybe = countQuality(StarCandidate.Q_MAYBE);
+        int other = countQuality(StarCandidate.Q_OTHER);
+        status.setText("读取 " + all.size() + " 个仓库：App " + apps + " · 待确认 " + maybe
+                + " · 非 App " + other + " · 已追踪 " + (all.size() - importable)
+                + (apps == 0
+                ? "。没识别出 App，点「待确认」或用搜索找具体仓库。"
+                : "。默认只列出 App，其余点上面的类型查看。"));
         refreshChips();
         renderList();
     }
@@ -551,7 +631,9 @@ public final class StarListActivity extends Activity {
     private void renderList() {
         visible.clear();
         for (StarCandidate candidate : all) {
+            if (isIgnored(candidate)) continue;
             if (!qualityFilter.contains(candidate.quality)) continue;
+            if (!query.isEmpty() && !matches(candidate)) continue;
             switch (filter) {
                 case FILTER_IMPORTABLE:
                     if (candidate.tracked) continue;
@@ -570,12 +652,26 @@ public final class StarListActivity extends Activity {
             }
             visible.add(candidate);
         }
+        java.util.Collections.sort(visible, (left, right) -> {
+            if (left.quality != right.quality) return left.quality - right.quality;
+            return Integer.compare(right.stars, left.stars);
+        });
         if (adapter != null) adapter.notifyDataSetChanged();
         if (all.isEmpty()) {
             // keep the original hint
         } else if (visible.isEmpty()) {
             status.setText("当前筛选下没有仓库，换个筛选或类型试试。");
         }
+    }
+
+    private boolean matches(StarCandidate candidate) {
+        if (candidate.fullName().toLowerCase(Locale.ROOT).contains(query)) return true;
+        if (candidate.description.toLowerCase(Locale.ROOT).contains(query)) return true;
+        if (candidate.language.toLowerCase(Locale.ROOT).contains(query)) return true;
+        for (String topic : candidate.topics) {
+            if (topic.toLowerCase(Locale.ROOT).contains(query)) return true;
+        }
+        return false;
     }
 
     private void toggle(StarCandidate candidate) {
@@ -759,9 +855,19 @@ public final class StarListActivity extends Activity {
                 text.addView(desc);
             }
 
+            if (!candidate.reason.isEmpty()) {
+                TextView reason = new TextView(StarListActivity.this);
+                reason.setText(candidate.reason);
+                reason.setTextSize(11f);
+                reason.setTextColor(qualityColor(candidate.quality));
+                reason.setPadding(0, dp(3), 0, 0);
+                text.addView(reason);
+            }
+
             StringBuilder meta = new StringBuilder();
             if (!candidate.language.trim().isEmpty()) meta.append(candidate.language).append(" · ");
-            meta.append("★").append(candidate.stars).append(" · ").append(candidate.qualityLabel());
+            meta.append("★").append(candidate.stars).append(" · ")
+                    .append(candidate.qualityLabel());
             if (candidate.tracked) meta.append(" · 已追踪");
             if (candidate.verifying) meta.append(" · 验证中…");
             else if (candidate.verified) meta.append(" · 包名 ").append(candidate.pkg);
@@ -779,6 +885,10 @@ public final class StarListActivity extends Activity {
             wrapper.setOrientation(LinearLayout.VERTICAL);
             wrapper.setPadding(0, 0, 0, dp(8));
             wrapper.addView(card);
+            wrapper.setOnLongClickListener(v -> {
+                toggleIgnore(candidate);
+                return true;
+            });
             return wrapper;
         }
     }

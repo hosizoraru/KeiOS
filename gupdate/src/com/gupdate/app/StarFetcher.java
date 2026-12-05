@@ -159,6 +159,13 @@ final class StarFetcher {
         candidate.stars = repo.optInt("stargazers_count", 0);
         candidate.archived = repo.optBoolean("archived", false);
         candidate.fork = repo.optBoolean("fork", false);
+        JSONArray topics = repo.optJSONArray("topics");
+        if (topics != null) {
+            for (int i = 0; i < topics.length(); i++) {
+                String topic = topics.optString(i, "").trim();
+                if (!topic.isEmpty()) candidate.topics.add(topic);
+            }
+        }
         StarClassifier.classify(candidate);
         return candidate;
     }
@@ -173,6 +180,7 @@ final class StarFetcher {
             StarCandidate candidate = new StarCandidate();
             candidate.owner = segments[0];
             candidate.repo = segments[1];
+            candidate.fromList = true;
             StarClassifier.classify(candidate);
             items.add(candidate);
         }

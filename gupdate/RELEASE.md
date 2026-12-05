@@ -1,19 +1,20 @@
-## 1.11.3
+## 1.12.0
 
-一轮界面与可用性打磨，检测逻辑未改。
+StarList 导入的筛选逻辑整个重做。老规则是"不像其他平台就算 Android"，于是收藏里的 Home Assistant 集成和 Magisk 模块全被塞进「待确认」，默认视图又显示全部，一进页面几百行。
 
-**视觉**
+**新规则：仓库要证明自己发 Android 应用，否则不进 App 桶。**
 
-- 按压反馈由透明度变化换成系统 RippleDrawable（深色 `#1FFFFFFF` / 浅色 `#14000000`），列表行、安装包行、菜单行统一。
-- 圆角收成 8 / 12 / 20 三档，胶囊 18，不再有七种混用。
-- 浅色 `kTextFaint` 由 2.35:1 提到 4.5:1（`#64707F`），浅色 `kAccent` 由 4.36:1 提到 4.74:1（`#2563EB`），深色 `kTextFaint` 提到 4.78:1（`#7A8496`）。
-- 详情区字号整体提一档；统计数字启用等宽（tnum），刷新不再抖动；失败数跟随主题用 kDanger。
+- 硬排除并写明原因：Home Assistant 生态 topic、`magisk-module`/`zygisk`/`lsposed`/`kernel` 类 topic、Python/Shell/Dockerfile 等语言、`dotfiles`/`awesome-`/教程/壁纸/CLI 等关键词。
+- 正向打分：Kotlin/Java/Dart 或 `android`/`apk` topic 各 3 分，描述提到 APK 2 分，C/C++/Rust/Go 1 分；≥3 分为 App，1–2 分为待确认，0 分为非 App。
+- 保留两个例外：`Magisk` 本体是 App 不被排除（只排除 `magisk-module`），Xposed 模块项目照常识别。
 
-**可用性**
+**界面**
 
-- 列表内检查/更多/展开按钮热区提到 44dp，下载按钮 40dp，筛选 chip 最小高度 30dp。
-- 新增崩溃兜底：闪退堆栈写入 `files/crash-last.log`，调试页展示并可一键复制。
-- Token 保存后即时校验，显示 `@用户名 · 剩余额度`，无效时标红并说明原因。
-- 长按导出图标可直接 `ACTION_SEND` 分享 JSON。
+- 默认只列 App；类型 chips 带数量（App / 待确认 / 非 App / 归档），点击切换。
+- 新增搜索框，支持仓库名、描述、语言、topic。
+- 每行显示归类理由，规则不再黑箱。
+- 桶内按 star 排序；长按任意行可忽略，动作行「恢复忽略」可一键找回。
+
+已知限制：Star List HTML 来源没有描述/topic，只能判为「待确认」。
 
 签名证书未变，可直接覆盖安装。

@@ -37,6 +37,9 @@ final class Settings {
     /** Build the island payload even when the capability signals are missing. */
     boolean islandBypass = false;
 
+    /** Repos the user pressed "忽略" on in the Star List importer, as owner/repo. */
+    final java.util.Set<String> starIgnored = new java.util.HashSet<>();
+
     boolean firstFloat() {
         return !"summary_only".equals(islandFloatBehavior);
     }
@@ -74,6 +77,13 @@ final class Settings {
             settings.islandFloatBehavior = o.optString("islandFloatBehavior",
                     o.optBoolean("islandFloat", true) ? "start_and_finish" : "summary_only");
             settings.islandBypass = o.optBoolean("islandBypass", false);
+            org.json.JSONArray ignored = o.optJSONArray("starIgnored");
+            if (ignored != null) {
+                for (int i = 0; i < ignored.length(); i++) {
+                    String key = ignored.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!key.isEmpty()) settings.starIgnored.add(key);
+                }
+            }
         } catch (Exception ignored) {
         }
         return settings;
@@ -96,6 +106,9 @@ final class Settings {
             o.put("superIsland", superIsland);
             o.put("islandFloatBehavior", islandFloatBehavior);
             o.put("islandBypass", islandBypass);
+            org.json.JSONArray ignored = new org.json.JSONArray();
+            for (String key : starIgnored) ignored.put(key);
+            o.put("starIgnored", ignored);
             prefs(context).edit().putString(KEY, o.toString()).apply();
         } catch (Exception ignored) {
         }
