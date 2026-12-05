@@ -472,7 +472,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         final RepoLink link = RepoLink.parse(raw);
         if (link.kind == RepoLink.REPO) {
             main.post(() -> {
-                if (isTracked(link)) {
+                if (RepoAdd.isTracked(MainActivity.this, link)) {
                     toast(getString(R.string.add_link_duplicate, link.owner + "/" + link.repo));
                 } else {
                     addRepoByLink(link);
@@ -1614,7 +1614,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.12\n");
+        sb.append("应用 com.gupdate.app 1.12.13\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2049,134 +2049,26 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     // ------------------------------------------------------------ add by link
 
     /**
-     * One box, one button. Pasting is how people actually add a repo — nobody types owner/repo from
-     * memory — so the field takes whatever shape the link arrives in and the preview says what it
-     * was understood as before anything is written.
+     * The sheet is shared with the star importer ({@link AddLinkSheet}); this screen only decides
+     * what happens to the result: a repo gets watched, a star page opens the importer.
      */
     private void showAddSheet(String prefill) {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setTextSize(13.5f);
-        input.setTextColor(Theme.textPrimary);
-        input.setHintTextColor(Theme.textSecondary);
-        input.setHint(R.string.add_link_hint);
-        input.setBackgroundResource(R.drawable.bg_search);
-        input.setPadding(dp(12), dp(11), dp(12), dp(11));
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        if (prefill != null && !prefill.isEmpty()) input.setText(prefill);
-        body.addView(input);
-
-        final TextView preview = new TextView(this);
-        preview.setTextSize(12f);
-        preview.setTextColor(Theme.textSecondary);
-        preview.setPadding(dp(2), dp(9), dp(2), dp(2));
-        preview.setLineSpacing(dp(3), 1f);
-        body.addView(preview);
-
-        final TextView action = new TextView(this);
-        action.setTextSize(13.5f);
-        action.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        action.setGravity(Gravity.CENTER);
-        action.setTextColor(Theme.accent);
-        action.setMinHeight(dp(46));
-        action.setPadding(0, dp(12), 0, dp(12));
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actionParams.topMargin = dp(10);
-        GradientDrawable actionBg = new GradientDrawable();
-        actionBg.setColor(Theme.soft);
-        actionBg.setCornerRadius(dp(12));
-        actionBg.setStroke(dp(1), Theme.stroke);
-        action.setBackground(actionBg);
-        body.addView(action, actionParams);
-
-        TextView examples = new TextView(this);
-        examples.setText(R.string.add_link_examples);
-        examples.setTextSize(11f);
-        examples.setTextColor(Theme.textFaint);
-        examples.setPadding(dp(2), dp(10), dp(2), 0);
-        examples.setLineSpacing(dp(2), 1f);
-        body.addView(examples);
-
-        final Runnable refresh = () -> {
-            RepoLink link = RepoLink.parse(input.getText().toString());
-            preview.setText(link.kind == RepoLink.NONE
-                    ? link.hint
-                    : link.hint + (link.kind == RepoLink.REPO && isTracked(link) ? "\n已在列表里" : ""));
-            preview.setTextColor(link.kind == RepoLink.REPO && isTracked(link)
-                    ? Theme.danger : Theme.textSecondary);
-            switch (link.kind) {
-                case RepoLink.REPO:
-                    action.setText(getString(R.string.add_link_add) + " " + link.owner + "/" + link.repo);
-                    action.setAlpha(1f);
-                    break;
-                case RepoLink.USER:
-                    action.setText(getString(R.string.add_link_stars_user));
-                    action.setAlpha(1f);
-                    break;
-                case RepoLink.LIST:
-                    action.setText(getString(R.string.add_link_stars_list));
-                    action.setAlpha(1f);
-                    break;
-                default:
-                    action.setText(R.string.add_link_add);
-                    action.setAlpha(0.45f);
-                    break;
-            }
-        };
-        input.addTextChangedListener(new android.text.TextWatcher() {
+        AddLinkSheet.show(this, screen, prefill, new AddLinkSheet.Host() {
             @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            public boolean isTracked(RepoLink link) {
+                return RepoAdd.isTracked(MainActivity.this, link);
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void afterTextChanged(android.text.Editable s) {
-                refresh.run();
-            }
-        });
-        refresh.run();
-
-        action.setOnClickListener(v -> {
-            RepoLink link = RepoLink.parse(input.getText().toString());
-            if (link.kind == RepoLink.REPO) {
-                if (isTracked(link)) {
-                    toast(getString(R.string.add_link_duplicate, link.owner + "/" + link.repo));
-                    return;
-                }
-                dismissSheet();
+            public void onRepo(RepoLink link) {
                 addRepoByLink(link);
-            } else if (link.kind == RepoLink.USER || link.kind == RepoLink.LIST) {
-                dismissSheet();
+            }
+
+            @Override
+            public void onStars(RepoLink link) {
                 openStarListFor(link);
             }
         });
-
-        showSheet(R.string.add_link_title, body, false, null);
-        input.requestFocus();
-        main.postDelayed(() -> {
-            android.view.inputmethod.InputMethodManager keyboard =
-                    (android.view.inputmethod.InputMethodManager)
-                            getSystemService(INPUT_METHOD_SERVICE);
-            if (keyboard != null) keyboard.showSoftInput(input, 0);
-        }, 220L);
-    }
-
-    private boolean isTracked(RepoLink link) {
-        for (TrackedItem item : allItems) {
-            if (item.owner.equalsIgnoreCase(link.owner) && item.repo.equalsIgnoreCase(link.repo)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -2186,36 +2078,26 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private void addRepoByLink(final RepoLink link) {
         setState("正在确认 " + link.owner + "/" + link.repo + "…");
         worker.execute(() -> {
-            String label = InstalledApps.guessLabel(link.repo);
-            String guess = InstalledApps.guess(this, new String[]{
-                    link.repo, InstalledApps.repoHint(link.repo), label});
             final UpdateChecker.Probe probe =
                     UpdateChecker.probeRepo(link.owner, link.repo, TrackStore.token(this));
+            final TrackedItem added = probe.found ? RepoAdd.add(this, link) : null;
             main.post(() -> {
+                setState(getString(R.string.state_idle));
                 if (!probe.found) {
-                    setState(getString(R.string.state_idle));
                     toast(getString(R.string.add_link_failed, probe.message));
                     return;
                 }
-                TrackedItem item = new TrackedItem();
-                item.owner = link.owner;
-                item.repo = link.repo;
-                item.repoUrl = link.repoUrl();
-                item.appLabel = label;
-                item.sourceMode = "github_repository";
-                if (guess != null) {
-                    item.packageName = guess;
-                    item.pkgMatch = "auto";
+                if (added == null) {
+                    toast(getString(R.string.add_link_duplicate, link.owner + "/" + link.repo));
+                    return;
                 }
-                item.id = TrackedItem.buildId(item.owner, item.repo, item.packageName);
-                allItems.add(item);
-                TrackStore.save(this, allItems);
+                allItems.clear();
+                allItems.addAll(TrackStore.load(this));
                 updateHeader();
                 applyFilter();
-                setState(getString(R.string.state_idle));
                 toast(getString(R.string.add_link_done, link.owner + "/" + link.repo)
                         + (probe.message.isEmpty() ? "" : " · " + probe.message));
-                startCheck(Collections.singletonList(item), true);
+                startCheck(Collections.singletonList(added), true);
             });
         });
     }

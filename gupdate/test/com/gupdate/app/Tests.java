@@ -67,6 +67,17 @@ public final class Tests {
                 RepoLink.parse("https://GitHub.com/a/b").kind == RepoLink.REPO);
 
         RepoLink user = RepoLink.parse("https://github.com/shinnaluo");
+        // The two shapes people actually paste into the star importer.
+        check("仓库链接取作者",
+                RepoLink.parse("https://github.com/Alien-Et/synapse-gateway").owner
+                        .equals("Alien-Et"));
+        RepoLink reposTab = RepoLink.parse("https://github.com/Alien-Et?tab=repositories");
+        check("?tab=repositories 仍是用户",
+                reposTab.kind == RepoLink.USER && reposTab.owner.equals("Alien-Et"));
+        check("仓库链接带 ?tab",
+                RepoLink.parse("https://github.com/Alien-Et/synapse-gateway?tab=readme")
+                        .repo.equals("synapse-gateway"));
+
         check("用户主页", user.kind == RepoLink.USER && user.owner.equals("shinnaluo"));
         check("带 /users/ 前缀",
                 RepoLink.parse("https://github.com/users/shinnaluo").kind == RepoLink.USER);

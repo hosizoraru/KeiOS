@@ -57,6 +57,8 @@ public final class StarListActivity extends Activity {
     private StarCandidate lastToggled;
     private long lastToggleAt;
     private final Set<String> trackedKeys = new HashSet<>();
+    /** The screen, kept for the backdrop blur while a sheet is open. */
+    private View root;
 
     private Settings settings;
     private String token = "";
@@ -119,6 +121,7 @@ public final class StarListActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.surface);
         Edge.fit(root);
+        this.root = root;
         
 
         // Pinned: the title bar and the type strip. The import form below them scrolls away with
@@ -182,6 +185,14 @@ public final class StarListActivity extends Activity {
         row.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView add = new TextView(this);
+        add.setText(R.string.add_link_title);
+        add.setTextSize(13);
+        add.setTextColor(Theme.textSecondary);
+        add.setPadding(dp(8), dp(6), dp(10), dp(6));
+        add.setOnClickListener(v -> showAddLink());
+        row.addView(add);
+
         TextView close = new TextView(this);
         close.setText("关闭");
         close.setTextSize(13);
@@ -226,6 +237,9 @@ public final class StarListActivity extends Activity {
         input.setSingleLine(true);
         input.setBackground(round(Theme.card, Theme.stroke, 12, 1));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        input.setOnFocusChangeListener((v, focused) -> {
+            if (!focused) normalizeInput();
+        });
         box.addView(input);
 
         tokenHint = new TextView(this);
@@ -608,8 +622,116 @@ public final class StarListActivity extends Activity {
 
     // ------------------------------------------------------------ load
 
+    /**
+     * Pasting a link is the normal way in, and the link pasted is whatever page the user happened to
+     * be looking at: a repo, a profile with "?tab=repositories" on the end, a star list. Each of them
+     * says clearly which user it belongs to, so the source and the field are corrected rather than
+     * rejected.
+     */
+    private void normalizeInput() {
+        String raw = input.getText().toString().trim();
+        if (raw.isEmpty()) return;
+        RepoLink link = RepoLink.parse(raw);
+        String fixed;
+        String note;
+        if (link.kind == RepoLink.LIST) {
+            fixed = "https://github.com/stars/" + link.owner + "/lists/" + link.listId;
+            note = "已修正为星标列表 " + link.owner + " / " + link.listId;
+            selectSource(SOURCE_LIST);
+        } else if (link.kind == RepoLink.REPO) {
+            fixed = link.owner;
+            note = "这是仓库链接，已改成它的作者 " + link.owner + "，读的是这个人的公开 stars";
+            selectSource(SOURCE_USER);
+        } else if (link.kind == RepoLink.USER) {
+            fixed = link.owner;
+            note = "已修正为用户名 " + link.owner;
+            selectSource(SOURCE_USER);
+        } else {
+            return;
+        }
+        if (fixed.equals(input.getText().toString())) return;
+        input.setText(fixed);
+        input.setSelection(input.getText().length());
+        status.setText(note);
+    }
+
+    /** Same paste box as the tracked list; here a repo becomes a tracked row, stars open the list. */
+    private void showAddLink() {
+        AddLinkSheet.show(this, root, input.getText().toString().trim(),
+                new AddLinkSheet.Host() {
+                    @Override
+                    public boolean isTracked(RepoLink link) {
+                        return trackedKeys.contains((link.owner + "/" + link.repo)
+                                .toLowerCase(Locale.ROOT));
+                    }
+
+                    @Override
+                    public void onRepo(RepoLink link) {
+                        addRepo(link);
+                    }
+
+                    @Override
+                    public void onStars(RepoLink link) {
+                        repoint(link);
+                    }
+                });
+    }
+
+    /** A repo link points this screen at its owner; a list link at that list. */
+    private void repoint(RepoLink link) {
+        if (link.kind == RepoLink.LIST) {
+            selectSource(SOURCE_LIST);
+            input.setText("https://github.com/stars/" + link.owner + "/lists/" + link.listId);
+        } else {
+            selectSource(SOURCE_USER);
+            input.setText(link.owner);
+        }
+        input.setSelection(input.getText().length());
+        load();
+    }
+
+    /**
+     * Adds a single repo from here. It is checked against GitHub first for the same reason as on the
+     * main screen: a typo should fail now, not on every refresh from now on.
+     */
+    private void addRepo(final RepoLink link) {
+        status.setText("正在确认 " + link.owner + "/" + link.repo + "…");
+        worker.execute(() -> {
+            final UpdateChecker.Probe probe =
+                    UpdateChecker.probeRepo(link.owner, link.repo, TrackStore.token(this));
+            final TrackedItem added = probe.found ? RepoAdd.add(this, link) : null;
+            main.post(() -> {
+                if (!probe.found) {
+                    status.setText("没加进去：" + probe.message);
+                    toast("没加进去：" + probe.message);
+                    return;
+                }
+                if (added == null) {
+                    status.setText("已经在追踪列表里：" + link.owner + "/" + link.repo);
+                    toast("已经在追踪列表里");
+                    return;
+                }
+                trackedKeys.add((link.owner + "/" + link.repo).toLowerCase(Locale.ROOT));
+                for (StarCandidate candidate : all) {
+                    if (candidate.owner.equalsIgnoreCase(link.owner)
+                            && candidate.repo.equalsIgnoreCase(link.repo)) {
+                        candidate.tracked = true;
+                        candidate.selected = false;
+                    }
+                }
+                setResult(RESULT_OK);
+                status.setText("已加入追踪列表：" + link.owner + "/" + link.repo
+                        + "，回到上一页会自动检测");
+                toast("已加入 " + link.owner + "/" + link.repo);
+                refreshChips();
+                renderList();
+            });
+        });
+    }
+
     private void load() {
         if (loading) return;
+        if (source != SOURCE_MINE) normalizeInput();
         final String value = input.getText().toString().trim();
         if (source == SOURCE_MINE && TextUtils.isEmpty(token)) {
             toast("先在「GitHub 抓取方案」里填写 API Token");
