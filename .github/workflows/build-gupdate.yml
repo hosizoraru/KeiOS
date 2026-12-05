@@ -1,0 +1,47 @@
+name: build
+# Compiles gupdate/ and runs the pure-JVM logic tests on every push to the branch,
+# so "it builds" is verified by CI instead of by hand on one machine.
+on:
+  push:
+    branches: [gupdate]
+    paths:
+      - 'gupdate/**'
+      - '.github/workflows/build-gupdate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK
+        run: |
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/tools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \\
+            "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          BT="$(echo "$SDK"/build-tools/*)"
+          ln -s "$BT" "$SDK/android-15"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+      - name: Logic tests
+        working-directory: gupdate
+        run: bash test/run.sh
+      - name: Build unsigned APK
+        working-directory: gupdate
+        env:
+          GUPDATE_UNSIGNED: '1'
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gupdate-unsigned-apk
+          path: gupdate/G-Update-*-unsigned.apk
+          if-no-files-found: error
