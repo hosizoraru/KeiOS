@@ -122,6 +122,7 @@ public final class StarListActivity extends Activity {
         list.addHeaderView(buildSourceRow(), null, false);
         list.addHeaderView(buildInputRow(), null, false);
         list.addHeaderView(buildLoadButton(), null, false);
+        list.addHeaderView(buildStatus(), null, false);
         list.addHeaderView(buildSearchRow(), null, false);
         list.addHeaderView(buildActionRow(), null, false);
 
@@ -219,11 +220,12 @@ public final class StarListActivity extends Activity {
     private View buildLoadButton() {
         loadButton = new TextView(this);
         loadButton.setText("读取并预览");
-        loadButton.setTextSize(14);
+        loadButton.setTextSize(13.5f);
         loadButton.setTypeface(Typeface.DEFAULT_BOLD);
         loadButton.setGravity(Gravity.CENTER);
         loadButton.setTextColor(Theme.accent);
         loadButton.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
+        loadButton.setMinHeight(dp(46));
         loadButton.setPadding(0, dp(12), 0, dp(12));
         loadButton.setOnClickListener(v -> load());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -290,8 +292,8 @@ public final class StarListActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             final int quality = i;
             TextView chip = new TextView(this);
-            chip.setTextSize(12);
-            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.setTextSize(12.5f);
+            chip.setPadding(dp(11), dp(8), dp(11), dp(8));
             chip.setOnClickListener(v -> {
                 if (!qualityFilter.remove(quality)) qualityFilter.add(quality);
                 refreshChips();
@@ -305,8 +307,8 @@ public final class StarListActivity extends Activity {
         }
 
         TextView view = new TextView(this);
-        view.setTextSize(12);
-        view.setPadding(dp(10), dp(6), dp(10), dp(6));
+        view.setTextSize(12.5f);
+        view.setPadding(dp(11), dp(8), dp(11), dp(8));
         view.setOnClickListener(v -> pickViewFilter());
         viewFilterChip = view;
         LinearLayout.LayoutParams viewParams = new LinearLayout.LayoutParams(
@@ -316,7 +318,6 @@ public final class StarListActivity extends Activity {
 
         scroll.addView(row);
         holder.addView(scroll);
-        holder.addView(buildStatus());
         return holder;
     }
 
@@ -335,22 +336,16 @@ public final class StarListActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(4));
+        row.setPadding(dp(14), dp(10), dp(14), dp(2));
 
+        // Two actions worth a real button, everything else folded into the dots: six small links
+        // in a row were both hard to hit and hard to read.
         row.addView(pillButton("选推荐", Theme.good, v -> {
             for (StarCandidate candidate : all) {
                 if (!candidate.tracked && !isIgnored(candidate)
                         && candidate.quality == StarCandidate.Q_APP) {
                     candidate.selected = true;
                 }
-            }
-            refreshChips();
-            renderList();
-        }), weight());
-
-        row.addView(pillButton("全选", Theme.accent, v -> {
-            for (StarCandidate candidate : visible) {
-                if (!candidate.tracked) candidate.selected = true;
             }
             refreshChips();
             renderList();
@@ -364,16 +359,20 @@ public final class StarListActivity extends Activity {
         more.setGravity(Gravity.CENTER);
         more.setTextColor(Theme.textSecondary);
         more.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
+        more.setMinHeight(dp(46));
         more.setOnClickListener(v -> showMoreActions());
-        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(dp(44), dp(40));
-        moreParams.setMargins(dp(6), 0, 0, 0);
+        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(dp(52), dp(46));
         row.addView(more, moreParams);
         return row;
     }
 
     private void showMoreActions() {
-        Ui.list(this, "更多操作", new String[]{"清空选择", "恢复忽略"}, -1, index -> {
+        Ui.list(this, "更多操作", new String[]{"全选当前列表", "清空选择", "恢复忽略"}, -1, index -> {
             if (index == 0) {
+                for (StarCandidate candidate : visible) {
+                    if (!candidate.tracked) candidate.selected = true;
+                }
+            } else if (index == 1) {
                 for (StarCandidate candidate : all) candidate.selected = false;
             } else {
                 if (settings.starIgnored.isEmpty()) {
@@ -394,13 +393,13 @@ public final class StarListActivity extends Activity {
     private TextView pillButton(String text, int color, View.OnClickListener listener) {
         TextView button = new TextView(this);
         button.setText(text);
-        button.setTextSize(13);
+        button.setTextSize(13.5f);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
         button.setTextColor(color);
         button.setBackground(round(Theme.soft, Theme.stroke, 12, 1));
-        button.setMinHeight(dp(40));
-        button.setPadding(dp(10), dp(10), dp(10), dp(10));
+        button.setMinHeight(dp(46));
+        button.setPadding(dp(10), dp(12), dp(10), dp(12));
         button.setOnClickListener(listener);
         return button;
     }
@@ -574,7 +573,7 @@ public final class StarListActivity extends Activity {
         int count = 0;
         for (StarCandidate candidate : all) {
             if (candidate.quality != quality) continue;
-            if (isIgnored(candidate)) continue;
+            if (candidate.tracked || isIgnored(candidate)) continue;
             count++;
         }
         return count;
