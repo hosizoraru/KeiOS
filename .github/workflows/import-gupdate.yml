@@ -1,13 +1,13 @@
 name: import-gupdate
-# Manual only. The first run imported the 1.10.4 source bundle into gupdate/; this file is kept
-# as a manual re-import channel (Actions > Run workflow) and never triggers on push, so ordinary
-# commits to this branch cannot overwrite the source tree with a stale bundle.
 on:
+  push:
+    branches: [gupdate]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   import:
+    if: "!contains(github.event.head_commit.message, '[skip-import]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/XQwZZNqvHs"
+          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/wWIc94Qiil"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
@@ -24,5 +24,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source [skip-import]" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source 1.10.5 [skip-import]" || echo nothing-to-commit
           git push
