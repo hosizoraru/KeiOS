@@ -1,8 +1,7 @@
 name: import-gupdate
-# Unpacks a source bundle URL over gupdate/, so the 600 KB tree can be
-# updated without pushing hundreds of files one by one. Triggered by a push to
-# ci/import now: a change to a workflow file does not run that workflow itself,
-# so a push trigger is the only reliable way to fire it from here.
+# Manual only: unpacks a source bundle URL over gupdate/, so the 600 KB tree can be
+# updated without pushing hundreds of files one by one. (Temporarily push-triggered via
+# ci/import when an import has to be fired from a script.)
 on:
   workflow_dispatch:
     inputs:
@@ -10,9 +9,6 @@ on:
         description: Source bundle zip URL
         required: false
         default: https://aka.doubaocdn.com/s/JPlgENN0z5
-  push:
-    paths:
-      - ci/import
 permissions:
   contents: write
 jobs:
@@ -23,10 +19,8 @@ jobs:
         with:
           ref: gupdate
       - name: Unpack source bundle
-        env:
-          BUNDLE: ${{ inputs.bundle_url || 'https://aka.doubaocdn.com/s/JPlgENN0z5' }}
         run: |
-          curl -fsSL -o /tmp/src.zip "$BUNDLE"
+          curl -fsSL -o /tmp/src.zip "${{ inputs.bundle_url }}"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
@@ -35,5 +29,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source 1.12.11" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source" || echo nothing-to-commit
           git push
