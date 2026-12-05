@@ -10,6 +10,7 @@ yes: standard output: Broken pipe
 ++ echo /home/runner/work/_temp/android-sdk/build-tools/35.0.0
 + BT=/home/runner/work/_temp/android-sdk/build-tools/35.0.0
 + ln -s /home/runner/work/_temp/android-sdk/build-tools/35.0.0 /home/runner/work/_temp/android-sdk/android-15
++ ln -s /home/runner/work/_temp/android-sdk/platforms/android-35 /home/runner/work/_temp/android-sdk/android-35
 + export ANDROID_SDK_ROOT=/home/runner/work/_temp/android-sdk
 + ANDROID_SDK_ROOT=/home/runner/work/_temp/android-sdk
 + echo '== tests'
@@ -47,5 +48,13 @@ ALL PASS
 + bash build.sh
 [1/6] aapt2 compile
 [2/6] aapt2 link
-12-05 07:43:07.739  2390  2390 W ziparchive: Unable to open '/home/runner/work/_temp/android-sdk/android-35/android.jar': No such file or directory
-error: failed to open APK: I/O error.
+[3/6] javac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+[4/6] d8
+[5/6] package
+[6/6] sign
+-rw-r--r-- 1 runner runner 165K Dec  5 07:45 G-Update-1.12.5-unsigned.apk
+OK (unsigned)
++ ls -l G-Update-1.12.5-unsigned.apk
+-rw-r--r-- 1 runner runner 168562 Dec  5 07:45 G-Update-1.12.5-unsigned.apk
