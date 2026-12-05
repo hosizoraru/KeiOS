@@ -2,9 +2,6 @@ name: release
 # Manual only: publishes whatever TAG/APK_URL/SRC_URL below point at.
 # Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
-  push:
-    paths:
-      - ci/trigger
   workflow_dispatch:
 permissions:
   contents: write
