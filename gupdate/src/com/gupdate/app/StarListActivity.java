@@ -1,6 +1,7 @@
 package com.gupdate.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -35,9 +36,13 @@ import java.util.concurrent.Executors;
  */
 public final class StarListActivity extends Activity {
 
-    private static final int SOURCE_MINE = 0;
-    private static final int SOURCE_USER = 1;
-    private static final int SOURCE_LIST = 2;
+    static final int SOURCE_MINE = 0;
+    static final int SOURCE_USER = 1;
+    static final int SOURCE_LIST = 2;
+
+    /** Set by the link router in the main screen: open on this source with this query filled in. */
+    static final String EXTRA_SOURCE = "source";
+    static final String EXTRA_QUERY = "query";
 
     private static final int FILTER_ALL = 0;
     private static final int FILTER_VERIFIED = 2;
@@ -92,6 +97,7 @@ public final class StarListActivity extends Activity {
 
         setContentView(buildRoot());
         selectSource(SOURCE_MINE);
+        applyLinkIntent();
         refreshChips();
         renderList();
     }
@@ -582,6 +588,22 @@ public final class StarListActivity extends Activity {
         settings.save(this);
         refreshChips();
         renderList();
+    }
+
+    /**
+     * The main screen can hand over a user page or a star list link, so the user lands here with the
+     * source already chosen and the field already filled — and it loads without a second tap.
+     */
+    private void applyLinkIntent() {
+        Intent intent = getIntent();
+        if (intent == null) return;
+        String query = intent.getStringExtra(EXTRA_QUERY);
+        int source = intent.getIntExtra(EXTRA_SOURCE, -1);
+        if (source < 0 || TextUtils.isEmpty(query)) return;
+        selectSource(source);
+        input.setText(query);
+        input.setSelection(input.getText().length());
+        main.postDelayed(this::load, 260L);
     }
 
     // ------------------------------------------------------------ load

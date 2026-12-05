@@ -85,6 +85,37 @@ final class UpdateChecker {
         return minutes > 0 ? "已用尽 · " + minutes + " 分钟后恢复" : "已用尽";
     }
 
+    /** Result of a one-off "does this repo exist" lookup, used right after a link is added. */
+    static final class Probe {
+        final boolean found;
+        final String message;
+
+        Probe(boolean found, String message) {
+            this.found = found;
+            this.message = message;
+        }
+    }
+
+    /**
+     * Confirms a repository before it is written to the list, so a typo fails immediately instead
+     * of turning into a row that fails on every refresh. Network trouble is not a verdict: the
+     * caller adds the entry anyway and lets the next check decide.
+     */
+    static Probe probeRepo(String owner, String repo, String token) {
+        try {
+            Response response = get(API + "/repos/" + owner + "/" + repo, token, "");
+            if (response.code == 200) return new Probe(true, "");
+            if (response.code == 404) return new Probe(false, "仓库不存在或为私有");
+            if (response.code == 401) return new Probe(false, "token 无效");
+            if (response.code == 410) return new Probe(false, "仓库已被禁用");
+            return new Probe(true, ""); // anything else: let the real check decide
+        } catch (RateLimitedException limited) {
+            return new Probe(true, limited.getMessage());
+        } catch (Exception error) {
+            return new Probe(true, "");
+        }
+    }
+
     static Run checkAll(final Context context, final List<TrackedItem> items, final String token,
                         final Settings settings, final Listener listener) {
         final Run run = new Run();

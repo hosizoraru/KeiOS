@@ -205,4 +205,14 @@
     <string name="token_ok">Token 有效：%1$s · 剩余 %2$d/%3$d</string>
     <string name="token_bad">Token 无效（%1$s），请检查是否复制完整</string>
     <string name="share_hint">已保存 · 长按导出图标可直接分享</string>
+    <string name="add_link_title">添加项目</string>
+    <string name="add_link_hint">粘贴仓库 / 用户主页 / 星标列表链接</string>
+    <string name="add_link_examples">github.com/owner/repo 也可只写 owner/repo；带 /releases、/tree/main、.git、?tab=… 都能认</string>
+    <string name="add_link_add">添加</string>
+    <string name="add_link_stars_user">导入他的公开 stars</string>
+    <string name="add_link_stars_list">导入这个星标列表</string>
+    <string name="add_link_duplicate">已在列表里：%1$s</string>
+    <string name="add_link_done">已添加 %1$s</string>
+    <string name="add_link_failed">没添加：%1$s</string>
+    <string name="add_link_pending">已加入，稍后自动检测</string>
 </resources>

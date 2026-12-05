@@ -436,13 +436,51 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
         String action = intent.getAction();
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            importUri(intent.getData());
+            String uri = intent.getData().toString();
+            // Opening the app from a GitHub link means "track this repo / import these stars";
+            // anything else is treated as a config file, which is the old behaviour.
+            if (isGithubLink(uri) && RepoLink.parse(uri).kind != RepoLink.NONE) {
+                handleSharedLink(uri);
+            } else {
+                importUri(intent.getData());
+            }
         } else if (Intent.ACTION_SEND.equals(action)) {
             String text = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (text != null && !text.trim().isEmpty()) {
-                importText(text);
+                // Someone shared a repo page with the app: that is "track this", not "import a
+                // config file". The parser decides; JSON falls through to the importer.
+                if (RepoLink.parse(text).kind != RepoLink.NONE) {
+                    handleSharedLink(text.trim());
+                } else {
+                    importText(text);
+                }
             }
         }
+    }
+
+    private static boolean isGithubLink(String value) {
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("github.com");
+    }
+
+    /**
+     * A link arriving from outside is usually one repo the user wants tracked, so recording it has
+     * to work in one tap. Star pages are the exception: they carry dozens of repos, so they open the
+     * star browser preloaded instead of silently adding everything.
+     */
+    private void handleSharedLink(final String raw) {
+        final RepoLink link = RepoLink.parse(raw);
+        if (link.kind == RepoLink.REPO) {
+            main.post(() -> {
+                if (isTracked(link)) {
+                    toast(getString(R.string.add_link_duplicate, link.owner + "/" + link.repo));
+                } else {
+                    addRepoByLink(link);
+                }
+            });
+            return;
+        }
+        main.post(() -> openStarListFor(link));
     }
 
     /** Scrolls to the row a notification pointed at and expands it. */
@@ -1428,6 +1466,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0, 0, 0, dp(10));
+        actions.addView(quickAction(R.drawable.ic_add, R.string.add_link_title, v -> {
+            dismissSheet();
+            showAddSheet("");
+        }), weightParams());
         actions.addView(quickAction(R.drawable.ic_share, R.string.export_title, v -> {
             dismissSheet();
             exportTracking();
@@ -1572,7 +1614,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.10\n");
+        sb.append("应用 com.gupdate.app 1.12.11\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2002,6 +2044,196 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             if (allItems.get(i).id.equals(id)) return i;
         }
         return -1;
+    }
+
+    // ------------------------------------------------------------ add by link
+
+    /**
+     * One box, one button. Pasting is how people actually add a repo — nobody types owner/repo from
+     * memory — so the field takes whatever shape the link arrives in and the preview says what it
+     * was understood as before anything is written.
+     */
+    private void showAddSheet(String prefill) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        body.addView(sectionLabel(R.string.add_link_title));
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(13.5f);
+        input.setTextColor(Theme.textPrimary);
+        input.setHintTextColor(Theme.textSecondary);
+        input.setHint(R.string.add_link_hint);
+        input.setBackgroundResource(R.drawable.bg_search);
+        input.setPadding(dp(12), dp(11), dp(12), dp(11));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        if (prefill != null && !prefill.isEmpty()) input.setText(prefill);
+        body.addView(input);
+
+        final TextView preview = new TextView(this);
+        preview.setTextSize(12f);
+        preview.setTextColor(Theme.textSecondary);
+        preview.setPadding(dp(2), dp(9), dp(2), dp(2));
+        preview.setLineSpacing(dp(3), 1f);
+        body.addView(preview);
+
+        final TextView action = new TextView(this);
+        action.setTextSize(13.5f);
+        action.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        action.setGravity(Gravity.CENTER);
+        action.setTextColor(Theme.accent);
+        action.setMinHeight(dp(46));
+        action.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionParams.topMargin = dp(10);
+        GradientDrawable actionBg = new GradientDrawable();
+        actionBg.setColor(Theme.soft);
+        actionBg.setCornerRadius(dp(12));
+        actionBg.setStroke(dp(1), Theme.stroke);
+        action.setBackground(actionBg);
+        body.addView(action, actionParams);
+
+        TextView examples = new TextView(this);
+        examples.setText(R.string.add_link_examples);
+        examples.setTextSize(11f);
+        examples.setTextColor(Theme.textFaint);
+        examples.setPadding(dp(2), dp(10), dp(2), 0);
+        examples.setLineSpacing(dp(2), 1f);
+        body.addView(examples);
+
+        final Runnable refresh = () -> {
+            RepoLink link = RepoLink.parse(input.getText().toString());
+            preview.setText(link.kind == RepoLink.NONE
+                    ? link.hint
+                    : link.hint + (link.kind == RepoLink.REPO && isTracked(link) ? "\n已在列表里" : ""));
+            preview.setTextColor(link.kind == RepoLink.REPO && isTracked(link)
+                    ? Theme.danger : Theme.textSecondary);
+            switch (link.kind) {
+                case RepoLink.REPO:
+                    action.setText(getString(R.string.add_link_add) + " " + link.owner + "/" + link.repo);
+                    action.setAlpha(1f);
+                    break;
+                case RepoLink.USER:
+                    action.setText(getString(R.string.add_link_stars_user));
+                    action.setAlpha(1f);
+                    break;
+                case RepoLink.LIST:
+                    action.setText(getString(R.string.add_link_stars_list));
+                    action.setAlpha(1f);
+                    break;
+                default:
+                    action.setText(R.string.add_link_add);
+                    action.setAlpha(0.45f);
+                    break;
+            }
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                refresh.run();
+            }
+        });
+        refresh.run();
+
+        action.setOnClickListener(v -> {
+            RepoLink link = RepoLink.parse(input.getText().toString());
+            if (link.kind == RepoLink.REPO) {
+                if (isTracked(link)) {
+                    toast(getString(R.string.add_link_duplicate, link.owner + "/" + link.repo));
+                    return;
+                }
+                dismissSheet();
+                addRepoByLink(link);
+            } else if (link.kind == RepoLink.USER || link.kind == RepoLink.LIST) {
+                dismissSheet();
+                openStarListFor(link);
+            }
+        });
+
+        showSheet(R.string.add_link_title, body, false, null);
+        input.requestFocus();
+        main.postDelayed(() -> {
+            android.view.inputmethod.InputMethodManager keyboard =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.showSoftInput(input, 0);
+        }, 220L);
+    }
+
+    private boolean isTracked(RepoLink link) {
+        for (TrackedItem item : allItems) {
+            if (item.owner.equalsIgnoreCase(link.owner) && item.repo.equalsIgnoreCase(link.repo)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Validates the repo, then writes the entry and immediately checks that one item, so the row
+     * shows a version instead of "从未检查" after adding.
+     */
+    private void addRepoByLink(final RepoLink link) {
+        setState("正在确认 " + link.owner + "/" + link.repo + "…");
+        worker.execute(() -> {
+            String label = InstalledApps.guessLabel(link.repo);
+            String guess = InstalledApps.guess(this, new String[]{
+                    link.repo, InstalledApps.repoHint(link.repo), label});
+            final UpdateChecker.Probe probe =
+                    UpdateChecker.probeRepo(link.owner, link.repo, TrackStore.token(this));
+            main.post(() -> {
+                if (!probe.found) {
+                    setState(getString(R.string.state_idle));
+                    toast(getString(R.string.add_link_failed, probe.message));
+                    return;
+                }
+                TrackedItem item = new TrackedItem();
+                item.owner = link.owner;
+                item.repo = link.repo;
+                item.repoUrl = link.repoUrl();
+                item.appLabel = label;
+                item.sourceMode = "github_repository";
+                if (guess != null) {
+                    item.packageName = guess;
+                    item.pkgMatch = "auto";
+                }
+                item.id = TrackedItem.buildId(item.owner, item.repo, item.packageName);
+                allItems.add(item);
+                TrackStore.save(this, allItems);
+                updateHeader();
+                applyFilter();
+                setState(getString(R.string.state_idle));
+                toast(getString(R.string.add_link_done, link.owner + "/" + link.repo)
+                        + (probe.message.isEmpty() ? "" : " · " + probe.message));
+                startCheck(Collections.singletonList(item), true);
+            });
+        });
+    }
+
+    /** The other two shapes of a GitHub link are star imports, so they open that page preloaded. */
+    private void openStarListFor(RepoLink link) {
+        Intent intent = new Intent(this, StarListActivity.class);
+        if (link.kind == RepoLink.LIST) {
+            intent.putExtra(StarListActivity.EXTRA_SOURCE, StarListActivity.SOURCE_LIST);
+            intent.putExtra(StarListActivity.EXTRA_QUERY,
+                    "https://github.com/stars/" + link.owner + "/lists/" + link.listId);
+        } else {
+            intent.putExtra(StarListActivity.EXTRA_SOURCE, StarListActivity.SOURCE_USER);
+            intent.putExtra(StarListActivity.EXTRA_QUERY, link.owner);
+        }
+        startActivityForResult(intent, REQ_STAR);
     }
 
     // ------------------------------------------------------------ sheet plumbing

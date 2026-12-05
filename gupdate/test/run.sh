@@ -15,6 +15,7 @@ javac -encoding UTF-8 -d "$OUT" \
     "$PROJ/src/com/gupdate/app/VersionCompare.java" \
     "$PROJ/src/com/gupdate/app/StarCandidate.java" \
     "$PROJ/src/com/gupdate/app/StarClassifier.java" \
+    "$PROJ/src/com/gupdate/app/RepoLink.java" \
     "$PROJ/test/com/gupdate/app/Tests.java"
 
 java -cp "$OUT" com.gupdate.app.Tests

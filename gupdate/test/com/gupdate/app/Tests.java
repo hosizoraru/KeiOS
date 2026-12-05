@@ -17,8 +17,77 @@ public final class Tests {
     public static void main(String[] args) {
         versions();
         classifier();
+        links();
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---------------------------------------------------------------- links
+
+    /**
+     * Every case here is something a real person actually pasted or shared: release pages, deep
+     * links, clone commands, chat-app noise. The point is not elegance but that none of them ends up
+     * as the wrong kind of target.
+     */
+    private static void links() {
+        RepoLink plain = RepoLink.parse("https://github.com/shinnaluo/KeiOS");
+        check("普通仓库链接", plain.kind == RepoLink.REPO
+                && plain.owner.equals("shinnaluo") && plain.repo.equals("KeiOS"));
+        check("仓库链接生成 repoUrl", plain.repoUrl().equals("https://github.com/shinnaluo/KeiOS"));
+
+        check("releases 页", RepoLink.parse("https://github.com/a/b/releases").kind == RepoLink.REPO);
+        check("releases/tag 页",
+                RepoLink.parse("https://github.com/a/b/releases/tag/v1.2.3").repo.equals("b"));
+        check("tree 深链",
+                RepoLink.parse("https://github.com/a/b/tree/main/src").repo.equals("b"));
+        check("blob 深链",
+                RepoLink.parse("https://github.com/a/b/blob/main/README.md").repo.equals("b"));
+        check("query 尾巴",
+                RepoLink.parse("https://github.com/a/b?tab=readme-ov-file").repo.equals("b"));
+        check("锚点",
+                RepoLink.parse("https://github.com/a/b#readme").repo.equals("b"));
+        check(".git 结尾",
+                RepoLink.parse("https://github.com/a/b.git").repo.equals("b"));
+        check("ssh 克隆命令",
+                RepoLink.parse("git clone git@github.com:a/b.git").repo.equals("b"));
+        check("ssh url",
+                RepoLink.parse("ssh://git@github.com/a/b").repo.equals("b"));
+        check("裸 owner/repo", RepoLink.parse("shinnaluo/KeiOS").kind == RepoLink.REPO);
+        check("无协议域名",
+                RepoLink.parse("github.com/a/b").kind == RepoLink.REPO);
+        check("聊天软件全角标点",
+                RepoLink.parse("【https://github.com/a/b】").repo.equals("b"));
+        check("中文句号收尾",
+                RepoLink.parse("看看这个 https://github.com/a/b。").repo.equals("b"));
+        check("零宽字符",
+                RepoLink.parse("\u200Bhttps://github.com/a/b").repo.equals("b"));
+        check("换行夹带",
+                RepoLink.parse("https://github.com/a/b\n").repo.equals("b"));
+        check("大小写不敏感 host",
+                RepoLink.parse("https://GitHub.com/a/b").kind == RepoLink.REPO);
+
+        RepoLink user = RepoLink.parse("https://github.com/shinnaluo");
+        check("用户主页", user.kind == RepoLink.USER && user.owner.equals("shinnaluo"));
+        check("带 /users/ 前缀",
+                RepoLink.parse("https://github.com/users/shinnaluo").kind == RepoLink.USER);
+        check("带末尾斜杠",
+                RepoLink.parse("https://github.com/shinnaluo/").kind == RepoLink.USER);
+
+        RepoLink list = RepoLink.parse("https://github.com/stars/shinnaluo/lists/android");
+        check("星标列表", list.kind == RepoLink.LIST
+                && list.owner.equals("shinnaluo") && list.listId.equals("android"));
+
+        check("保留字不是用户", RepoLink.parse("https://github.com/settings").kind == RepoLink.NONE);
+        check("topics 不是用户", RepoLink.parse("https://github.com/topics/android").kind
+                == RepoLink.NONE);
+        check("gist 不是仓库", RepoLink.parse("https://gist.github.com/a/abcdef").kind
+                == RepoLink.NONE);
+        check("别的域名", RepoLink.parse("https://gitlab.com/a/b").kind == RepoLink.NONE);
+        check("空串", RepoLink.parse("").kind == RepoLink.NONE);
+        check("null", RepoLink.parse(null).kind == RepoLink.NONE);
+        check("纯中文", RepoLink.parse("帮我加一下这个仓库").kind == RepoLink.NONE);
+        check("JSON 不当链接", RepoLink.parse("{\"items\":[]}").kind == RepoLink.NONE);
+        check("非法 owner 下划线", RepoLink.parse("https://github.com/a_b/c").kind == RepoLink.NONE);
     }
 
     // ---------------------------------------------------------------- version

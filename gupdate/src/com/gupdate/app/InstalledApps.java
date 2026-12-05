@@ -150,6 +150,26 @@ final class InstalledApps {
     }
 
     /** Strips common repo-name noise so "someapp-android" can match an app called "SomeApp". */
+    /**
+     * A readable label from a repository name: "Foo-Android" → "Foo", "bar_app" → "bar app".
+     * Used when a repo is added by link and no export tells us what the app calls itself.
+     */
+    static String guessLabel(String repo) {
+        if (repo == null) return "";
+        String value = repo.replace('_', ' ').replace('.', ' ').trim();
+        String lower = value.toLowerCase(Locale.ROOT);
+        String[] noise = {"android", "app", "apk", "client", "mobile", "release", "releases"};
+        for (String word : noise) {
+            if (lower.endsWith(" " + word)) {
+                value = value.substring(0, value.length() - word.length() - 1).trim();
+                lower = value.toLowerCase(Locale.ROOT);
+            } else if (lower.equals(word)) {
+                return repo;
+            }
+        }
+        return value.isEmpty() ? repo : value;
+    }
+
     static String repoHint(String repo) {
         if (repo == null) return "";
         String text = repo.toLowerCase(Locale.ROOT);
