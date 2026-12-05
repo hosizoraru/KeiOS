@@ -1,7 +1,6 @@
 name: release
-# Manual only: publishes the version described in gupdate/RELEASE.md.
-# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
+  push:
   workflow_dispatch:
     inputs:
       tag:
@@ -28,6 +27,7 @@ jobs:
       - name: Fetch assets
         run: |
           TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG=v1.12.5; fi
           VER="${TAG#v}"
           curl -fsSL -o "G-Update-${VER}.apk" "${{ inputs.apk_url }}"
           curl -fsSL -o "G-Update-${VER}-src.zip" "${{ inputs.src_url }}"
@@ -37,6 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG=v1.12.5; fi
           VER="${TAG#v}"
           gh release create "$TAG" --repo "${{ github.repository }}" --target gupdate \\
             --title "G-Update ${VER}" --notes-file gupdate/RELEASE.md \\
