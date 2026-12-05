@@ -2,6 +2,9 @@ name: release
 # Manual only: publishes whatever TAG/APK_URL/SRC_URL below point at.
 # Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
 on:
+  push:
+    paths:
+      - ci/trigger
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,9 +18,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v1.12.9
-          APK_URL: https://aka.doubaocdn.com/s/6wSMBNQ0CO
-          SRC_URL: https://aka.doubaocdn.com/s/ufqUsQAbiO
+          TAG: v1.12.10
+          APK_URL: https://aka.doubaocdn.com/s/ExEUCidges
+          SRC_URL: https://aka.doubaocdn.com/s/uf1UrHIpzD
         run: |
           exec > >(tee ci/log.txt) 2>&1
           set -x
