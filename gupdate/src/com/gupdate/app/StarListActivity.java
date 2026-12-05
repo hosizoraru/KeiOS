@@ -77,6 +77,8 @@ public final class StarListActivity extends Activity {
         setTheme(Theme.themeRes(this, Settings.load(this)));
         super.onCreate(savedInstanceState);
         Theme.load(this);
+        Theme.applyBars(getWindow(), Theme.light(this, Settings.load(this)));
+        Edge.install(this);
         settings = Settings.load(this);
         token = TrackStore.token(this);
 
@@ -110,7 +112,8 @@ public final class StarListActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.surface);
-        root.setFitsSystemWindows(true);
+        Edge.fit(root);
+        
 
         // Pinned: the title bar and the type strip. The import form below them scrolls away with
         // the list, so the first screen is not eaten by it.

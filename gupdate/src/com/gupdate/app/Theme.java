@@ -2,7 +2,6 @@ package com.gupdate.app;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
@@ -85,30 +84,15 @@ final class Theme {
     }
 
     /**
-     * System bar colours and icon appearance for one window.
+     * Icon appearance for the transparent system bars.
      *
-     * The navigation bar is the part that keeps going wrong: from targetSdk 35 the system ignores
-     * setNavigationBarColor and instead draws a contrast scrim behind the buttons, which reads as a
-     * black strip under a light sheet. Disabling that scrim and switching the icon appearance is
-     * the only part that still works, so both are done here for the activity and every dialog.
+     * The colours themselves are set in {@link Edge#install}: both bars are transparent and the
+     * contrast scrim is disabled, so whatever the window draws shows through the gesture bar.
+     * Only the light/dark icon switch is left to do here, and it has to be redone whenever the
+     * theme changes because the appearance flag is per window, not per theme.
      */
     static void applyBars(Window window, boolean light) {
         if (window == null) return;
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.setNavigationBarContrastEnforced(false);
-        }
-        window.setNavigationBarColor(surface);
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.setNavigationBarDividerColor(Color.TRANSPARENT);
-        }
-        View decor = window.getDecorView();
-        int flags = decor.getSystemUiVisibility();
-        if (light) {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        } else {
-            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        }
-        decor.setSystemUiVisibility(flags);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
@@ -116,7 +100,16 @@ final class Theme {
                         | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
                 controller.setSystemBarsAppearance(light ? mask : 0, mask);
             }
+            return;
         }
+        View decor = window.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (light) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        } else {
+            flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+        decor.setSystemUiVisibility(flags);
     }
 
     static String label(Settings settings) {

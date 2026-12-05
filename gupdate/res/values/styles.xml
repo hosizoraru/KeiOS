@@ -27,9 +27,12 @@
         <item name="kGoodBg">#131C16</item>
         <item name="kGoodStroke">#2E5B3F</item>
         <item name="kIconTint">#C8D2DE</item>
-        <item name="kHeaderStart">#1B2740</item>
-        <item name="kHeaderEnd">#14161B</item>
+        <item name="kHeaderStart">#E61B2740</item>
+        <item name="kHeaderEnd">#E014161B</item>
         <item name="kHeaderStroke">#2B4A7A</item>
+        <item name="kGlass">#E0141720</item>
+        <item name="kGlassStroke">#33FFFFFF</item>
+        <item name="kGlow">#266FA8FF</item>
     </style>
 
     <style name="AppTheme.Light" parent="android:Theme.Material.Light.NoActionBar">
@@ -57,9 +60,12 @@
         <item name="kGoodBg">#EAF7EF</item>
         <item name="kGoodStroke">#9AD4B2</item>
         <item name="kIconTint">#5E6672</item>
-        <item name="kHeaderStart">#E7EFFC</item>
-        <item name="kHeaderEnd">#FFFFFF</item>
+        <item name="kHeaderStart">#E8E7EFFC</item>
+        <item name="kHeaderEnd">#E6FFFFFF</item>
         <item name="kHeaderStroke">#C3D6F4</item>
+        <item name="kGlass">#E8FFFFFF</item>
+        <item name="kGlassStroke">#B3FFFFFF</item>
+        <item name="kGlow">#242563EB</item>
     </style>
 
     <style name="Pill">

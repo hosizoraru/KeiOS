@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ambient wash behind the whole screen: a soft accent bloom at the top gives the translucent
+     cards and buttons something to sit on, which is what makes them read as glass rather than
+     as flat grey rectangles. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="?attr/kSurface" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.0"
+                android:endColor="@android:color/transparent"
+                android:gradientRadius="420dp"
+                android:startColor="?attr/kGlow"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

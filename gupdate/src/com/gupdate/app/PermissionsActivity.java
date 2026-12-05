@@ -25,6 +25,8 @@ public final class PermissionsActivity extends Activity {
         setTheme(Theme.themeRes(this, Settings.load(this)));
         super.onCreate(savedInstanceState);
         Theme.load(this);
+        Theme.applyBars(getWindow(), Theme.light(this, Settings.load(this)));
+        Edge.install(this);
         setContentView(build());
     }
 
@@ -42,7 +44,8 @@ public final class PermissionsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.surface);
-        root.setFitsSystemWindows(true);
+        Edge.fit(root);
+        
         root.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         LinearLayout header = new LinearLayout(this);

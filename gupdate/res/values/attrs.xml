@@ -18,4 +18,7 @@
     <attr name="kHeaderStart" format="color" />
     <attr name="kHeaderEnd" format="color" />
     <attr name="kHeaderStroke" format="color" />
+    <attr name="kGlass" format="color" />
+    <attr name="kGlassStroke" format="color" />
+    <attr name="kGlow" format="color" />
 </resources>

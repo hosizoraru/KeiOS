@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/kSurface"
-    android:fitsSystemWindows="true"
+    android:background="@drawable/bg_screen"
     android:orientation="vertical"
     android:paddingStart="14dp"
     android:paddingTop="12dp"
@@ -359,6 +359,12 @@
             android:dividerHeight="0dp"
             android:paddingBottom="14dp"
             android:scrollbars="none" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="22dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_fade_bottom" />
 
         <LinearLayout
             android:id="@+id/emptyState"

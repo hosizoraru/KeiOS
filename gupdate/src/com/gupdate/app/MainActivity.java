@@ -145,6 +145,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private float pullStartY;
     private String pendingExport;
     private View sheetOverlay;
+    private View screen;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -154,8 +155,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         Crash.install(this);
         Theme.load(this);
         Theme.ripple = Theme.light(this, settings) ? 0x14000000 : 0x1FFFFFFF;
+        Edge.install(this);
         Theme.applyBars(getWindow(), Theme.light(this, settings));
         setContentView(R.layout.activity_main);
+        screen = findViewById(R.id.screen);
+        Edge.fit(screen);
 
         listView = findViewById(R.id.list);
         emptyView = findViewById(R.id.tvEmpty);
@@ -1534,7 +1538,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.8\n");
+        sb.append("应用 com.gupdate.app 1.12.9\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -2036,7 +2040,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         // bottom and the gap below it showed the system navigation strip. The activity window is
         // already edge to edge, so a plain overlay covers that strip with the card's own colour.
         final FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(0x8C000000);
+        // Lighter than a normal scrim: the blur already separates the sheet from the list.
+        overlay.setBackgroundColor(0x42000000);
         overlay.setClickable(true);
         overlay.setOnClickListener(v -> dismissSheet());
 
@@ -2048,21 +2053,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         });
         overlay.addView(root, rootParams);
 
-        int navInset = 0;
-        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
-        if (insets != null) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                navInset = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            } else {
-                navInset = insets.getSystemWindowInsetBottom();
-            }
-        }
-        root.setPadding(dp(4), dp(4), dp(4), Math.max(navInset + dp(6), dp(12)));
+        // The card reaches the physical bottom edge (it is glass, the pill floats on it), but its
+        // last row must stay above the gesture bar, so the inset is padding, not a gap.
+        int navInset = Edge.navBottom(this.getWindow().getDecorView());
+        root.setPadding(dp(4), dp(4), dp(4), Math.max(navInset + dp(10), dp(14)));
 
         ViewGroup host = findViewById(android.R.id.content);
         host.addView(overlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         sheetOverlay = overlay;
+
+        Glass.blur(screen);
 
         overlay.setAlpha(0f);
         root.setTranslationY(dp(24));
@@ -2106,6 +2107,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             if (overlay.getParent() instanceof ViewGroup) {
                 ((ViewGroup) overlay.getParent()).removeView(overlay);
             }
+            Glass.clear(screen);
         }).start();
     }
 
