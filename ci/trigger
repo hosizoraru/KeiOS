@@ -1,1 +1,2 @@
-release v1.12.5 @ retry 07:40Z
+# 占位文件：release 工作流曾用 push 此文件的方式触发，现已恢复为仅手动触发。
+# 保留它是为了让 ci/ 目录存在（工作流会把运行记录写到 ci/log.txt 与 ci/build-log.txt）。
