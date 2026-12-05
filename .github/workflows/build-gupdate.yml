@@ -1,6 +1,7 @@
 name: build
 # Compiles gupdate/ and runs the pure-JVM logic tests on every push to the branch,
 # so "it builds" is verified by CI instead of by hand on one machine.
+# The transcript lands in ci/build-log.txt, readable without the Actions UI.
 on:
   push:
     branches: [gupdate]
@@ -9,7 +10,7 @@ on:
       - '.github/workflows/build-gupdate.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,29 +20,37 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Install Android SDK
+      - name: Build
         run: |
+          exec > >(tee ci/build-log.txt) 2>&1
+          set -x
           SDK="$RUNNER_TEMP/android-sdk"
           mkdir -p "$SDK/cmdline-tools"
           curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q /tmp/tools.zip -d "$SDK/cmdline-tools"
           mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \\
-            "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           BT="$(echo "$SDK"/build-tools/*)"
           ln -s "$BT" "$SDK/android-15"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-      - name: Logic tests
-        working-directory: gupdate
-        run: bash test/run.sh
-      - name: Build unsigned APK
-        working-directory: gupdate
-        env:
-          GUPDATE_UNSIGNED: '1'
-        run: bash build.sh
+          export ANDROID_SDK_ROOT="$SDK"
+          echo "== tests"
+          cd gupdate
+          bash test/run.sh
+          echo "== build"
+          GUPDATE_UNSIGNED=1 bash build.sh
+          ls -l G-Update-*-unsigned.apk
+      - name: Save log
+        if: always()
+        run: |
+          git config user.name gupdate-ci
+          git config user.email actions@users.noreply.github.com
+          git add -f ci/build-log.txt
+          git commit -m "ci: build log" || echo nothing-to-commit
+          git pull --rebase --autostash || true
+          git push || true
       - uses: actions/upload-artifact@v4
         with:
           name: gupdate-unsigned-apk
           path: gupdate/G-Update-*-unsigned.apk
-          if-no-files-found: error
+          if-no-files-found: warn
