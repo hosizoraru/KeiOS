@@ -1,7 +1,8 @@
-+ curl -fsSL -o G-Update-1.12.5.apk https://aka.doubaocdn.com/s/UegPDQ1XFZ
-+ curl -fsSL -o G-Update-1.12.5-src.zip https://aka.doubaocdn.com/s/bfdTSVCjRJ
-+ ls -l G-Update-1.12.5.apk G-Update-1.12.5-src.zip
--rw-r--r-- 1 runner runner 175407 Dec  5 07:40 G-Update-1.12.5-src.zip
--rw-r--r-- 1 runner runner 179513 Dec  5 07:40 G-Update-1.12.5.apk
-+ gh release create v1.12.5 --repo shinnaluo/KeiOS --target gupdate --title 'G-Update 1.12.5' --notes-file gupdate/RELEASE.md G-Update-1.12.5.apk G-Update-1.12.5-src.zip
-https://github.com/shinnaluo/KeiOS/releases/tag/v1.12.5
++ VER=1.12.6
++ curl -fsSL -o G-Update-1.12.6.apk https://aka.doubaocdn.com/s/nmiH2UhkoJ
++ curl -fsSL -o G-Update-1.12.6-src.zip https://aka.doubaocdn.com/s/FjAElGoR9C
++ ls -l G-Update-1.12.6.apk G-Update-1.12.6-src.zip
+-rw-r--r-- 1 runner runner 180243 Dec  5 12:22 G-Update-1.12.6-src.zip
+-rw-r--r-- 1 runner runner 183609 Dec  5 12:22 G-Update-1.12.6.apk
++ gh release create v1.12.6 --repo shinnaluo/KeiOS --target gupdate --title 'G-Update 1.12.6' --notes-file gupdate/RELEASE.md G-Update-1.12.6.apk G-Update-1.12.6-src.zip
+https://github.com/shinnaluo/KeiOS/releases/tag/v1.12.6
