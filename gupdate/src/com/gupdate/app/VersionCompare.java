@@ -33,22 +33,46 @@ final class VersionCompare {
     }
 
     /**
-     * Compares only the numeric segments and accepts one side being a suffix of the other, which is
-     * what happens with {@code 16-2.6.0} vs {@code 2.6.0} or {@code 2.6.0} vs {@code 2.6.0-20240101}.
+     * Accepts two shapes of noise and nothing else:
+     * <ul>
+     *   <li>a build prefix joined by a separator — {@code 16-2.6.0} vs {@code 2.6.0};</li>
+     *   <li>a date stamp appended at the end — {@code 2.6.0-20240101} vs {@code 2.6.0}.</li>
+     * </ul>
+     * A plain extra version segment is <em>not</em> noise: {@code 1.2.3} and {@code 2.3} stay
+     * different versions, otherwise a real update could be hidden.
      */
     private static boolean tailEquivalent(String left, String right) {
         List<Long> a = numericSegments(left);
         List<Long> b = numericSegments(right);
         if (a.size() < 2 || b.size() < 2) return false;
-        if (a.size() == b.size()) return a.equals(b);
-        List<Long> longer = a.size() > b.size() ? a : b;
-        List<Long> shorter = a.size() > b.size() ? b : a;
-        if (longer.size() - shorter.size() > 2) return false;
-        int offset = longer.size() - shorter.size();
+        boolean leftLonger = a.size() > b.size();
+        List<Long> longer = leftLonger ? a : b;
+        List<Long> shorter = leftLonger ? b : a;
+        String longerRaw = leftLonger ? left : right;
+        int extra = longer.size() - shorter.size();
+        if (extra <= 0 || extra > 2) return false;
+        if (extra == 1 && buildPrefix(longerRaw) && matchesAt(longer, shorter, 1)) return true;
+        return dateSuffix(longer, shorter) && matchesAt(longer, shorter, 0);
+    }
+
+    private static boolean matchesAt(List<Long> longer, List<Long> shorter, int offset) {
         for (int i = 0; i < shorter.size(); i++) {
             if (!longer.get(offset + i).equals(shorter.get(i))) return false;
         }
         return true;
+    }
+
+    /** {@code 16-2.6.0} / {@code v16_2.6.0} — the leading number is joined by a build separator. */
+    private static boolean buildPrefix(String raw) {
+        if (raw == null) return false;
+        return raw.trim().matches("^[vV]?[0-9]{1,6}[-_+ ].*");
+    }
+
+    /** {@code 2.6.0-20240101} — what follows the version is a date, at least six digits wide. */
+    private static boolean dateSuffix(List<Long> longer, List<Long> shorter) {
+        StringBuilder digits = new StringBuilder();
+        for (int i = shorter.size(); i < longer.size(); i++) digits.append(longer.get(i));
+        return digits.length() >= 6;
     }
 
     private static List<Long> numericSegments(String version) {

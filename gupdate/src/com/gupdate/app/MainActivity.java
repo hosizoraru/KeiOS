@@ -122,6 +122,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private boolean launchCheckStarted;
     /** True for the on-launch check: it refreshes quietly instead of firing notifications. */
     private boolean autoCheckRun;
+    private long lastProgressAt;
+    private boolean refreshPosted;
     private final Set<String> selection = new HashSet<>();
 
     private float pullStartY;
@@ -251,6 +253,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     protected void onResume() {
         super.onResume();
         if (adapter != null) {
+            InstalledApps.invalidate();
             adapter.invalidateInstalled();
             autoMatchPackages();
             adapter.notifyDataSetChanged();
@@ -565,27 +568,48 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * Binds entries whose declared package is missing (or not installed) to an installed app whose
      * name matches. Manual bindings are never overwritten.
      */
+    /**
+     * Fuzzy matching runs against every installed app, so it belongs on the worker thread: on the
+     * main thread it was the single heaviest thing in onResume. Only the guesses are computed off
+     * thread; the entries themselves are written on the main thread so a bind never races a write.
+     */
     private void autoMatchPackages() {
-        boolean changed = false;
-        for (TrackedItem item : allItems) {
-            if ("manual".equals(item.pkgMatch) || !item.supported()) continue;
-            String pkg = item.packageName == null ? "" : item.packageName.trim();
-            if (!pkg.isEmpty() && !installedVersion(pkg).isEmpty()) continue;
-            String guess = pkg.isEmpty() ? null : InstalledApps.similarPackage(this, pkg);
-            if (guess == null) {
-                guess = InstalledApps.guess(this, new String[]{
-                        item.appLabel,
-                        InstalledApps.repoHint(item.repo),
-                        item.repo,
-                });
+        final List<TrackedItem> snapshot = new ArrayList<>(allItems);
+        worker.execute(() -> {
+            final Map<TrackedItem, String> guesses = new LinkedHashMap<>();
+            InstalledApps.all(this);
+            for (TrackedItem item : snapshot) {
+                if ("manual".equals(item.pkgMatch) || !item.supported()) continue;
+                String pkg = item.packageName == null ? "" : item.packageName.trim();
+                if (!pkg.isEmpty() && !installedVersion(pkg).isEmpty()) continue;
+                String guess = pkg.isEmpty() ? null : InstalledApps.similarPackage(this, pkg);
+                if (guess == null) {
+                    guess = InstalledApps.guess(this, new String[]{
+                            item.appLabel,
+                            InstalledApps.repoHint(item.repo),
+                            item.repo,
+                    });
+                }
+                if (guess != null && !guess.equals(pkg)) {
+                    guesses.put(item, guess);
+                }
             }
-            if (guess != null && !guess.equals(pkg)) {
-                item.packageName = guess;
-                item.pkgMatch = "auto";
-                changed = true;
-            }
-        }
-        if (changed) TrackStore.save(this, allItems);
+            if (guesses.isEmpty()) return;
+            main.post(() -> {
+                boolean changed = false;
+                for (Map.Entry<TrackedItem, String> entry : guesses.entrySet()) {
+                    TrackedItem item = entry.getKey();
+                    if (!allItems.contains(item)) continue;
+                    item.packageName = entry.getValue();
+                    item.pkgMatch = "auto";
+                    changed = true;
+                }
+                if (!changed) return;
+                TrackStore.save(this, allItems);
+                adapter.notifyDataSetChanged();
+                updateHeader();
+            });
+        });
     }
 
     private void showBindPicker(final TrackedItem item) {
@@ -787,9 +811,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         }
                     }
                 }
-                if (!silent) KeiNotify.progress(MainActivity.this, notifyState);
-                adapter.notifyDataSetChanged();
-                updateHeader();
+                if (!silent) postProgress(notifyState);
+                scheduleListRefresh();
             }
 
             @Override
@@ -852,6 +875,31 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 }
             }
         });
+    }
+
+    /**
+     * Progress notifications are throttled: with 28 entries the shade would get 28 updates in a
+     * couple of seconds and the system starts dropping them.
+     */
+    private void postProgress(KeiNotify.State state) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastProgressAt < 400L && state.current < state.total) return;
+        lastProgressAt = now;
+        KeiNotify.progress(this, state);
+    }
+
+    /**
+     * A finished entry used to trigger a full rebind immediately, so 28 entries meant 28 rebinds
+     * inside a couple of seconds and the list visibly flickered. Coalesce them into one pass.
+     */
+    private void scheduleListRefresh() {
+        if (refreshPosted) return;
+        refreshPosted = true;
+        main.postDelayed(() -> {
+            refreshPosted = false;
+            if (adapter != null) adapter.notifyDataSetChanged();
+            updateHeader();
+        }, 220L);
     }
 
     /**
@@ -1394,7 +1442,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.10.6\n");
+        sb.append("应用 com.gupdate.app 1.11.2\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
@@ -1917,11 +1965,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void dismissSheet() {
-        View overlay = sheetOverlay;
+        final View overlay = sheetOverlay;
         sheetOverlay = null;
-        if (overlay != null && overlay.getParent() instanceof ViewGroup) {
-            ((ViewGroup) overlay.getParent()).removeView(overlay);
-        }
+        if (overlay == null) return;
+        overlay.animate().alpha(0f).setDuration(140).withEndAction(() -> {
+            if (overlay.getParent() instanceof ViewGroup) {
+                ((ViewGroup) overlay.getParent()).removeView(overlay);
+            }
+        }).start();
     }
 
     private View quickAction(int iconRes, int labelRes, View.OnClickListener listener) {

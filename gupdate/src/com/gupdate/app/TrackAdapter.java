@@ -83,6 +83,11 @@ final class TrackAdapter extends BaseAdapter {
         notifyDataSetChanged();
     }
 
+    /** Position of an entry in the currently filtered list, or -1. */
+    int indexOf(TrackedItem item) {
+        return items.indexOf(item);
+    }
+
     void invalidateInstalled() {
         versionCache.clear();
         iconCache.clear();

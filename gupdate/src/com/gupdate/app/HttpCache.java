@@ -54,13 +54,25 @@ final class HttpCache {
     static synchronized void put(Context context, String key, String etag, String body) {
         load(context);
         if (etag == null || etag.isEmpty() || body == null || body.isEmpty()) return;
+        // Never store a truncated body: a half JSON would be "cached", then every later 304 would
+        // hand the parser a broken document and that entry could never recover.
+        if (body.length() > MAX_BODY) return;
         try {
             JSONObject entry = new JSONObject();
             entry.put("etag", etag);
-            entry.put("body", body.length() > MAX_BODY ? body.substring(0, MAX_BODY) : body);
+            entry.put("body", body);
             root.put(key, entry);
             dirty = true;
         } catch (Exception ignored) {
+        }
+    }
+
+    /** Drops one entry, used when its cached body turned out to be unparsable. */
+    static synchronized void remove(Context context, String key) {
+        load(context);
+        if (root.remove(key) != null) {
+            dirty = true;
+            save(context);
         }
     }
 

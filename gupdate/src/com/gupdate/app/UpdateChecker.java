@@ -194,7 +194,8 @@ final class UpdateChecker {
                         ? "限流且订阅无可读条目" : limited.getMessage());
             }
         }
-        if (apiWorked && item.checkActionsUpdates) {
+        if (apiWorked && item.checkActionsUpdates && token != null && !token.isEmpty()) {
+            // Without a token the hourly quota is 60; one extra request per entry would eat it.
             try {
                 checkActions(item, token);
             } catch (RateLimitedException ignored) {
@@ -221,7 +222,15 @@ final class UpdateChecker {
             throw new IOException("仓库不存在或没有权限");
         }
         if (response.code == 200) {
-            JSONArray releases = new JSONArray(response.body);
+            JSONArray releases;
+            try {
+                releases = new JSONArray(response.body);
+            } catch (org.json.JSONException broken) {
+                // A cached body that no longer parses would fail this entry forever; drop it so
+                // the next run asks for a full response again.
+                HttpCache.remove(context, key);
+                throw new IOException("Release 数据解析失败，已清缓存");
+            }
             JSONObject picked = null;
             JSONObject fallback = null;
             JSONObject pre = null;
@@ -317,13 +326,21 @@ final class UpdateChecker {
     }
 
     private static Response get(String url, String token, String etag) throws IOException {
+        return get(url, token, etag, "application/vnd.github+json");
+    }
+
+    private static Response get(String url, String token, String etag, String accept)
+            throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(20000);
             connection.setRequestMethod("GET");
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            connection.setRequestProperty("Accept", accept == null || accept.isEmpty()
+                    ? "application/vnd.github+json" : accept);
+            if (accept == null || accept.isEmpty() || !accept.contains("atom")) {
+                connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            }
             connection.setRequestProperty("User-Agent", "KeiUpdate/1.0 (Android)");
             if (etag != null && !etag.isEmpty()) {
                 connection.setRequestProperty("If-None-Match", etag);
@@ -432,7 +449,7 @@ final class UpdateChecker {
 
     private static void checkAtom(TrackedItem item) throws Exception {
         String url = "https://github.com/" + item.owner + "/" + item.repo + "/releases.atom";
-        Response response = get(url, "", "");
+        Response response = get(url, "", "", "application/atom+xml");
         if (response.code == 404) {
             throw new IOException("仓库不存在或没有权限");
         }
