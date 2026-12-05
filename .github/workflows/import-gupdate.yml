@@ -2,12 +2,13 @@ name: import-gupdate
 # Manual only: unpacks a source bundle URL over gupdate/, so the 600 KB tree can be
 # updated without pushing hundreds of files one by one.
 on:
+  push:
   workflow_dispatch:
     inputs:
       bundle_url:
         description: Source bundle zip URL
         required: false
-        default: https://aka.doubaocdn.com/s/ufqUsQAbiO
+        default: https://aka.doubaocdn.com/s/uf1UrHIpzD
 permissions:
   contents: write
 jobs:
@@ -19,7 +20,7 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "${{ inputs.bundle_url }}"
+          curl -fsSL -o /tmp/src.zip https://aka.doubaocdn.com/s/uf1UrHIpzD
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
@@ -28,5 +29,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source 1.12.10" || echo nothing-to-commit
           git push
