@@ -94,7 +94,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private ProgressBar progressView;
     private EditText searchInput;
     private TextView cancelView;
-    private TextView filterChipView;
+    private LinearLayout filterBar;
+    private final TextView[] filterCells = new TextView[4];
     private View emptyStateView;
     private View selectionBar;
     private TextView selectionCountView;
@@ -174,7 +175,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         progressView = findViewById(R.id.progress);
         searchInput = findViewById(R.id.etSearch);
         cancelView = findViewById(R.id.tvCancel);
-        filterChipView = findViewById(R.id.tvFilterChip);
+        filterBar = findViewById(R.id.filterBar);
+        buildFilterBar();
         emptyStateView = findViewById(R.id.emptyState);
         selectionBar = findViewById(R.id.selectionBar);
         selectionCountView = findViewById(R.id.tvSelectionCount);
@@ -209,9 +211,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 cancelView.setEnabled(false);
             }
         });
-        // The filter control sits on the "版本追踪" line, always visible: it shows the active
-        // filter instead of hiding itself, so "why am I only seeing 12 rows" is answerable there.
-        filterChipView.setOnClickListener(v -> showFilterDialog());
         // The "失败 N" cell is the natural way into the failed subset: 10 failures mixed into 30
         // rows are impossible to locate by scrolling.
         failedView.setOnClickListener(v -> {
@@ -219,11 +218,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 toast("这次没有失败项");
                 return;
             }
-            filterMode = FILTER_FAILED;
-            settings.filterMode = filterMode;
-            settings.save(this);
-            applyFilter();
-            updateHeader();
+            setFilter(FILTER_FAILED, true);
         });
         findViewById(R.id.btnSelectAll).setOnClickListener(v -> selectAllVisible());
         findViewById(R.id.btnSelectionDone).setOnClickListener(v -> exitSelection());
@@ -1173,22 +1168,21 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             }
         }
 
-        totalView.setText(String.valueOf(allItems.size()));
+        updateTotalLabel();
         stableView.setText(getString(R.string.stat_stable, stableLatest, stableTotal));
         preView.setText(getString(R.string.stat_pre, preLatest, preTotal));
         failedView.setText(getString(R.string.stat_failed, failedCount));
         failedView.setAlpha(failedCount > 0 ? 1f : 0.6f);
 
-        filterChipView.setVisibility(View.VISIBLE);
-        if (filterMode == FILTER_ALL) {
-            filterChipView.setText(getString(R.string.filter_open));
-            filterChipView.setTextColor(Theme.textSecondary);
-            filterChipView.setBackgroundResource(R.drawable.bg_chip);
-        } else {
-            filterChipView.setText(getString(R.string.filter_chip, filterLabel(), adapter.getCount()));
-            filterChipView.setTextColor(Theme.good);
-            filterChipView.setBackgroundResource(R.drawable.bg_chip_green);
-        }
+        styleFilterBar();
+    }
+
+    /** 筛选中时头条数字改成「可见 / 总数」，列表变短这件事就有出处。 */
+    private void updateTotalLabel() {
+        int total = allItems.size();
+        int visible = adapter == null ? total : adapter.getCount();
+        totalView.setText(filterMode == FILTER_ALL || total == 0
+                ? String.valueOf(total) : visible + "/" + total);
     }
 
     private void setState(String text) {
@@ -1214,6 +1208,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         Collections.sort(visible, comparator());
         if (orderAsc) Collections.reverse(visible);
         adapter.replace(visible);
+        updateTotalLabel();
 
         boolean empty = visible.isEmpty();
         emptyStateView.setVisibility(empty ? View.VISIBLE : View.GONE);
@@ -1337,20 +1332,53 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         showSheet(R.string.menu_sort, body, false, null);
     }
 
-    private void showFilterDialog() {
-        String[] labels = {
-                getString(R.string.filter_all),
-                getString(R.string.filter_update),
-                getString(R.string.filter_failed),
-                getString(R.string.filter_pre),
-        };
-        showChoiceSheet(R.string.menu_filter, labels, filterMode, null, which -> {
-            filterMode = which;
-            settings.filterMode = which;
-            settings.save(MainActivity.this);
-            applyFilter();
-            updateHeader();
-        });
+    /**
+     * Four filters, laid out flat in the header instead of behind a sheet. They are mutually
+     * exclusive and cheap to switch, so a segmented row is one tap shorter than open/pick/close,
+     * and the current filter is always visible without opening anything.
+     */
+    private void buildFilterBar() {
+        int[] modes = {FILTER_ALL, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
+        int[] labels = {R.string.seg_all, R.string.seg_update, R.string.seg_failed, R.string.seg_pre};
+        for (int i = 0; i < modes.length; i++) {
+            final int mode = modes[i];
+            TextView cell = new TextView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            cell.setLayoutParams(lp);
+            cell.setGravity(Gravity.CENTER);
+            cell.setText(labels[i]);
+            cell.setTextSize(12f);
+            cell.setMinHeight(dp(28));
+            cell.setPadding(0, dp(5), 0, dp(5));
+            cell.setOnClickListener(v -> setFilter(mode, true));
+            filterCells[i] = cell;
+            filterBar.addView(cell);
+        }
+        styleFilterBar();
+    }
+
+    private void setFilter(int mode, boolean notify) {
+        if (filterMode == mode) return;
+        filterMode = mode;
+        settings.filterMode = mode;
+        settings.save(this);
+        styleFilterBar();
+        applyFilter();
+        updateHeader();
+    }
+
+    private void styleFilterBar() {
+        int[] modes = {FILTER_ALL, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
+        for (int i = 0; i < filterCells.length; i++) {
+            TextView cell = filterCells[i];
+            if (cell == null) continue;
+            boolean on = filterMode == modes[i];
+            cell.setTextColor(on ? Theme.textPrimary : Theme.textSecondary);
+            cell.setBackgroundResource(on ? R.drawable.bg_seg_on : 0);
+            cell.getPaint().setFakeBoldText(on);
+            cell.invalidate();
+        }
     }
 
     // ------------------------------------------------------------ menu sheet
@@ -1480,15 +1508,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return getString(R.string.sort_recent);
     }
 
-    private CharSequence filterLabel() {
-        switch (filterMode) {
-            case FILTER_UPDATE: return getString(R.string.filter_update);
-            case FILTER_FAILED: return getString(R.string.filter_failed);
-            case FILTER_PRE: return getString(R.string.filter_pre);
-            default: return getString(R.string.filter_all);
-        }
-    }
-
     private void showHistory() {
         List<String> history = TrackStore.history(this);
         StringBuilder sb = new StringBuilder();
@@ -1515,7 +1534,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void showDebug() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.7\n");
+        sb.append("应用 com.gupdate.app 1.12.8\n");
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
         sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");

@@ -50,6 +50,10 @@
     <string name="sort_name">按名称</string>
     <string name="sort_update">有更新优先</string>
     <string name="filter_all">全部</string>
+    <string name="seg_all">全部</string>
+    <string name="seg_update">有更新</string>
+    <string name="seg_failed">失败</string>
+    <string name="seg_pre">预发</string>
     <string name="filter_update">仅看有更新</string>
     <string name="filter_failed">仅看失败</string>
     <string name="filter_pre">仅看预发</string>

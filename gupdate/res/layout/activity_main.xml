@@ -142,22 +142,7 @@
                 android:textSize="11sp"
                 android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/tvFilterChip"
-                android:minHeight="30dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_chip"
-                android:gravity="center"
-                android:paddingStart="11dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="11dp"
-                android:paddingBottom="3dp"
-                android:text="@string/filter_open"
-                android:textColor="?attr/kTextSecondary"
-                android:textSize="11sp" />
-        </LinearLayout>
+       </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -220,6 +205,15 @@
                 android:textColor="?attr/kDanger"
                 android:textSize="12.5sp" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/filterBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_chip"
+            android:orientation="horizontal"
+            android:padding="3dp" />
     </LinearLayout>
 
     <LinearLayout
