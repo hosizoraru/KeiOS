@@ -1,13 +1,13 @@
 name: import-gupdate
+# Manual only. Runs of this workflow re-import a prebuilt source bundle into gupdate/.
+# It never triggers on push, so ordinary commits to this branch cannot overwrite the source tree
+# with a stale bundle.
 on:
-  push:
-    branches: [gupdate]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   import:
-    if: "!contains(github.event.head_commit.message, '[skip-import]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,5 +24,5 @@ jobs:
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): sync source 1.10.6 [skip-import]" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source [skip-import]" || echo nothing-to-commit
           git push
