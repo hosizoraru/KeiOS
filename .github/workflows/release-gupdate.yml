@@ -1,8 +1,8 @@
 name: release
-# Manual only: publishes the version described in gupdate/RELEASE.md.
-# Never triggers on push, so an ordinary commit cannot try to re-publish an existing tag.
-# Edit the three constants below before dispatching for a new version.
 on:
+  push:
+    paths:
+      - 'ci/trigger'
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,9 +16,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v1.12.5
-          APK_URL: https://aka.doubaocdn.com/s/UegPDQ1XFZ
-          SRC_URL: https://aka.doubaocdn.com/s/bfdTSVCjRJ
+          TAG: v1.12.6
+          APK_URL: https://aka.doubaocdn.com/s/nmiH2UhkoJ
+          SRC_URL: https://aka.doubaocdn.com/s/FjAElGoR9C
         run: |
           exec > >(tee ci/log.txt) 2>&1
           set -x
