@@ -7,7 +7,6 @@ permissions:
   contents: write
 jobs:
   import:
-    if: "!contains(github.event.head_commit.message, '[skip-import]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,15 +14,15 @@ jobs:
           ref: gupdate
       - name: Unpack source bundle
         run: |
-          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/jDA42ZVEpO"
+          curl -fsSL -o /tmp/src.zip "https://aka.doubaocdn.com/s/XQwZZNqvHs"
           rm -rf gupdate
           mkdir -p gupdate
           unzip -q /tmp/src.zip -d gupdate
-          ls gupdate
+          ls -R gupdate | head -40
       - name: Commit
         run: |
           git config user.name gupdate-import
           git config user.email actions@users.noreply.github.com
           git add -A gupdate
-          git commit -m "chore(gupdate): import source 1.10.4 [skip-import]" || echo nothing-to-commit
+          git commit -m "chore(gupdate): sync source 1.10.4 [skip-import]" || echo nothing-to-commit
           git push
