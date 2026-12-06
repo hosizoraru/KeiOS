@@ -176,7 +176,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         setContentView(R.layout.activity_main);
         screen = findViewById(R.id.screen);
         Backdrop.wash(screen);
-        Backdrop.fade(findViewById(R.id.fade));
+        // 底部那条渐隐不画了：它会在底栏正上方压一条实色带，正好是「白边」的来源。
+        // 现在内容直接从半透明胶囊下面滚过去，不需要它兜底。
+        View fadeView = findViewById(R.id.fade);
+        if (fadeView != null) fadeView.setVisibility(View.GONE);
         Edge.fit(screen);
 
         listView = findViewById(R.id.list);
@@ -330,7 +333,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackgroundColor(Color.TRANSPARENT);
-        bottomBar.setPadding(dp(14), 0, dp(14), dp(10));
+        bottomBar.setPadding(dp(12), 0, dp(12), dp(8));
         host.addView(bottomBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM));
@@ -342,17 +345,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         : insets.getSystemWindowInsetBottom();
             } catch (Throwable ignored) {
             }
-            view.setPadding(dp(14), 0, dp(14), nav + dp(10));
+            view.setPadding(dp(12), 0, dp(12), nav + dp(8));
             return insets;
         });
 
         FrameLayout.LayoutParams baseParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        baseParams.bottomMargin = dp(78);
+        // 不再给底栏让出空白：内容要能从胶囊底下滚过去，胶囊才看得出是半透明的。
+        // 列表自己留底部 padding，最后一张卡片仍然能滚到底栏上方。
+        baseParams.bottomMargin = 0;
         base.setLayoutParams(baseParams);
         FrameLayout.LayoutParams forkParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        forkParams.bottomMargin = dp(78);
+        forkParams.bottomMargin = 0;
         forkRoot.setLayoutParams(forkParams);
 
         decor.addView(host, new FrameLayout.LayoutParams(
@@ -369,17 +374,16 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         capsule.setOrientation(LinearLayout.HORIZONTAL);
         capsule.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable shell = new GradientDrawable();
-        // 半透明的卡面色：不做到实白，让页面那层蓝晕透上来一点，胶囊才像「浮」在页面上
-        // 而不是在底部贴了一块白板。
-        shell.setColor(withAlpha(Theme.card, 0x99));
-        shell.setCornerRadius(dp(28));
-        // 靠一圈极淡的描边把边界交代清楚，取代原来那道很重的阴影。
-        shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x66));
+        // 半透明白：内容从底下滚过去时能隐约看见，跟参考图一个路子。不做阴影，
+        // 只留一圈几乎看不见的描边定边界，阴影在浅色下会晕成灰框。
+        shell.setColor(withAlpha(Theme.card, 0xB8));
+        shell.setCornerRadius(dp(27));
+        shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x59));
         capsule.setBackground(shell);
-        capsule.setElevation(dp(2));
+        capsule.setElevation(0);
         capsule.setClipToOutline(false);
         // 内边距给选中胶囊留出呼吸位，选中块的四角不会顶到外壳。
-        capsule.setPadding(dp(5), dp(5), dp(5), dp(5));
+        capsule.setPadding(dp(5), dp(4), dp(5), dp(4));
 
         String[] labels = {"软件更新", "Fork 跟进"};
         int[] icons = {R.drawable.ic_refresh, R.drawable.ic_swap};
@@ -416,7 +420,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
 
         bottomBar.addView(capsule, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
         paintBottomBar();
     }
 
@@ -427,12 +431,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             if (cell == null) continue;
             boolean active = (i == 1) == forkMode;
             GradientDrawable background = new GradientDrawable();
-            background.setCornerRadius(dp(24));
+            background.setCornerRadius(dp(21));
             background.setColor(active ? withAlpha(Theme.soft, 0xFF) : Color.TRANSPARENT);
-            if (active) {
-                // 描边只做一点点点缀，浅色下 0x55 已经够分格，再深就是一道硬线了。
-                background.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x55));
-            }
+            // 选中块不再描边：底色差已经够分辨，多一条线反而显硬。
             cell.setBackground(background);
             if (bottomIcons[i] != null) {
                 bottomIcons[i].setColorFilter(active ? Theme.accent : Theme.textSecondary);

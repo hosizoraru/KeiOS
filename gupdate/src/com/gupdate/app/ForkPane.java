@@ -165,7 +165,7 @@ final class ForkPane {
         scrollView.setFillViewport(true);
         scrollView.setClipToPadding(false);
         // 底部多留一段：右下角那个一键更新按钮浮在上面，最后一排要能滚出来。
-        scrollView.setPadding(0, dp(8), 0, dp(96));
+        scrollView.setPadding(0, dp(8), 0, dp(124));
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         scrollView.addView(content, new ScrollView.LayoutParams(
@@ -187,7 +187,7 @@ final class ForkPane {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
         // 底栏改成了浮起来的胶囊，按钮只抬到胶囊上方一点就行，不再按旧通栏高度留空。
-        fabParams.setMargins(0, 0, dp(16), dp(10));
+        fabParams.setMargins(0, 0, dp(16), dp(74));
         outer.addView(fab, fabParams);
 
         installPullToRefresh();

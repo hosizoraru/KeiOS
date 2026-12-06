@@ -357,7 +357,7 @@
             android:clipToPadding="false"
             android:divider="@null"
             android:dividerHeight="0dp"
-            android:paddingBottom="14dp"
+            android:paddingBottom="108dp"
             android:scrollbars="none" />
 
         <View
