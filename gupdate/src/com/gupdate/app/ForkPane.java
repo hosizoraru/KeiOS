@@ -286,7 +286,9 @@ final class ForkPane {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = line("Fork 跟进", 24, Theme.textPrimary, true);
+        // 标题和「软件更新」页一致都用 GitHub：两页现在是同一个 App 的两半，
+        // 头顶写着不同名字反而像进了两个软件。当前在哪一页由底栏那枚胶囊说明。
+        TextView title = line(act.getString(R.string.title), 24, Theme.textPrimary, true);
         row.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(circleButton(R.drawable.ic_refresh, this::refreshAll));

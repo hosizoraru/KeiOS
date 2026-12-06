@@ -315,6 +315,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         decor.removeView(base);
 
         FrameLayout host = new FrameLayout(this);
+        // 两页各自缩进 74dp 让位给底栏，那条空隙原本露的是窗口背景色（浅色下是 #F4F5F7），
+        // 和页面的顶部蓝晕对不上，看着像底部贴了一条白边。host 铺同一层 wash 就接上了。
+        Backdrop.wash(host);
         host.addView(base, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -366,12 +369,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         capsule.setOrientation(LinearLayout.HORIZONTAL);
         capsule.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable shell = new GradientDrawable();
-        shell.setColor(withAlpha(Theme.card, 0xF2));
-        shell.setCornerRadius(dp(29));
-        // 半透明描边把胶囊从背景里「托」出来，比纯色块柔和。
-        shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x99));
+        // 只留底色不描边：浅色主题下卡片色本来就接近白，再加一圈描边会叠出一条亮边，
+        // 看着像底栏外面还套了个白框。
+        shell.setColor(withAlpha(Theme.card, 0xE6));
+        shell.setCornerRadius(dp(28));
         capsule.setBackground(shell);
-        capsule.setElevation(dp(8));
+        capsule.setElevation(dp(6));
         capsule.setClipToOutline(false);
         // 内边距给选中胶囊留出呼吸位，选中块的四角不会顶到外壳。
         capsule.setPadding(dp(5), dp(5), dp(5), dp(5));
@@ -425,7 +428,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             background.setCornerRadius(dp(24));
             background.setColor(active ? withAlpha(Theme.soft, 0xFF) : Color.TRANSPARENT);
             if (active) {
-                background.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x80));
+                // 描边只做一点点点缀，浅色下 0x55 已经够分格，再深就是一道硬线了。
+                background.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x55));
             }
             cell.setBackground(background);
             if (bottomIcons[i] != null) {
