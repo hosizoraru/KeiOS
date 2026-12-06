@@ -58,11 +58,11 @@ final class ForkPane {
     private static final String API = "https://api.github.com";
 
     private static final String[] MIRRORS = {
-            "https://raw.githubusercontent.com/shinnaluo/fork-hub/main/",
-            "https://cdn.jsdelivr.net/gh/shinnaluo/fork-hub@main/",
-            "https://fastly.jsdelivr.net/gh/shinnaluo/fork-hub@main/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/shinnaluo/fork-hub/main/",
-            "https://ghfast.top/https://raw.githubusercontent.com/shinnaluo/fork-hub/main/"
+            "https://raw.githubusercontent.com/shinnaluo/G-Update/main/",
+            "https://cdn.jsdelivr.net/gh/shinnaluo/G-Update@main/",
+            "https://fastly.jsdelivr.net/gh/shinnaluo/G-Update@main/",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/shinnaluo/G-Update/main/",
+            "https://ghfast.top/https://raw.githubusercontent.com/shinnaluo/G-Update/main/"
     };
 
     private static final int TAB_UPDATE = 0;
@@ -113,7 +113,7 @@ final class ForkPane {
         this.act = activity;
         this.main = activity;
         this.prefs = activity.getSharedPreferences("fork_pane", Context.MODE_PRIVATE);
-        this.hub = prefs.getString("hub", "shinnaluo/fork-hub");
+        this.hub = prefs.getString("hub", "shinnaluo/G-Update");
         this.sortRepos = prefs.getInt("sortRepos", 0);
         this.sortTargets = prefs.getInt("sortTargets", 0);
         this.sortAsc = prefs.getBoolean("sortAsc", true);
@@ -915,7 +915,7 @@ final class ForkPane {
         note.setBackgroundResource(R.drawable.bg_box);
         note.setPadding(dp(12), dp(10), dp(12), dp(10));
         TextView line1 = line("打包流水线照这份清单给 fork 出 Release：哪些仓库、什么类型、哪个分支，"
-                + "都写在 fork-hub 的 release-targets.json 里。手机端只读。", 11.5f,
+                + "都写在 G-Update 仓库 main 分支的 release-targets.json 里。手机端只读。", 11.5f,
                 Theme.textSecondary, false);
         line1.setLineSpacing(dp(3), 1f);
         note.addView(line1);
