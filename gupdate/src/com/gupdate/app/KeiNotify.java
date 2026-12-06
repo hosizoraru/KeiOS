@@ -80,24 +80,31 @@ final class KeiNotify {
 
     // ------------------------------------------------------------------ states
 
+    /** 软件更新是否正在检测：Fork 页据此让出超级岛，两个进度才不互相顶掉。 */
+    static volatile boolean running;
+
     static void progress(Context context, State state) {
         state.running = true;
+        running = true;
         post(context, state);
     }
 
     static void completed(Context context, State state) {
         state.running = false;
+        running = false;
         post(context, state);
     }
 
     static void failed(Context context, State state) {
         state.running = false;
+        running = false;
         state.failed = Math.max(1, state.failed);
         post(context, state);
     }
 
     static void cancelled(Context context, State state) {
         state.running = false;
+        running = false;
         state.cancelled = true;
         post(context, state);
     }
@@ -236,14 +243,19 @@ final class KeiNotify {
      * anything. It is removed the moment the run ends, so nothing lingers in the shade.
      */
     static android.app.Notification busy(Context context, int total) {
+        return busy(context, null, total);
+    }
+
+    static android.app.Notification busy(Context context, String label, int total) {
         ensureBusyChannel(context);
+        String who = label == null || label.trim().isEmpty() ? "G-Update" : label.trim();
         String text = total > 0
-                ? "正在检测 " + total + " 项，结束后自动释放"
-                : "正在检测更新";
+                ? "共 " + total + " 项，结束后自动释放"
+                : "结束后自动释放";
         android.app.Notification.Builder builder =
                 new android.app.Notification.Builder(context, BUSY_CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_refresh)
-                        .setContentTitle("G-Update 正在检测")
+                        .setContentTitle(who + " 后台检测中")
                         .setContentText(text)
                         .setContentIntent(openIntent(context))
                         .setOngoing(true)

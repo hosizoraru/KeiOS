@@ -149,6 +149,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private View sheetOverlay;
     private View screen;
 
+    /** 底栏切页：true 表示当前停在「Fork 跟进」。 */
+    private boolean forkMode;
+    private ForkPane forkPane;
+    private View forkRoot;
+    private LinearLayout bottomBar;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         settings = Settings.load(this);
@@ -271,8 +277,157 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         applyFilter();
         handleIntent(getIntent());
         postLaunchCheck();
+        try {
+            installBottomBar();
+            if (getIntent() != null && getIntent().getBooleanExtra("fork_mode", false)) {
+                setForkMode(true);
+            }
+            // Fork 跟进也在冷启动时自动跑一遍，和上面那次软件更新检测并行，谁都不等谁。
+            main.postDelayed(() -> {
+                if (forkPane != null) forkPane.kickoff();
+            }, 1500L);
+        } catch (Throwable error) {
+            // 底栏是附加功能：装不上就退回单页，不能让整个列表跟着白屏。
+            Crash.note(this, "bottom bar " + error);
+        }
         } catch (Throwable error) {
             showStartupFailure(error);
+        }
+    }
+
+    /**
+     * 底栏：把「软件更新」和「Fork 跟进」放进同一个窗口，按钮切页。
+     *
+     * 做法是把原来的根视图从 content 里搬进一个 FrameLayout，与 Fork 页并列，
+     * 底栏压在两者下方；两页各留 54dp 底部空白，切换只换可见性，不重建任何一页，
+     * 所以软件更新页的滚动位置、选中态在来回切时都不会丢。
+     */
+    private void installBottomBar() {
+        ViewGroup decor = findViewById(android.R.id.content);
+        if (decor == null || decor.getChildCount() == 0 || screen == null) return;
+        // 先把 Fork 页建好再动原来的视图树：这一页构造失败时，主界面还完整留在屏幕上。
+        ForkPane pane = new ForkPane(this);
+        View paneRoot = pane.view();
+        paneRoot.setVisibility(View.GONE);
+
+        View base = decor.getChildAt(0);
+        decor.removeView(base);
+
+        FrameLayout host = new FrameLayout(this);
+        host.addView(base, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        forkPane = pane;
+        forkRoot = paneRoot;
+        host.addView(forkRoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setBackgroundColor(Theme.surface);
+        host.addView(bottomBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM));
+        bottomBar.setOnApplyWindowInsetsListener((view, insets) -> {
+            int nav = 0;
+            try {
+                nav = Build.VERSION.SDK_INT >= 30
+                        ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                        : insets.getSystemWindowInsetBottom();
+            } catch (Throwable ignored) {
+            }
+            view.setPadding(0, 0, 0, nav);
+            return insets;
+        });
+
+        FrameLayout.LayoutParams baseParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        baseParams.bottomMargin = dp(54);
+        base.setLayoutParams(baseParams);
+        FrameLayout.LayoutParams forkParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        forkParams.bottomMargin = dp(54);
+        forkRoot.setLayoutParams(forkParams);
+
+        decor.addView(host, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rebuildBottomBar();
+    }
+
+    private void rebuildBottomBar() {
+        if (bottomBar == null) return;
+        bottomBar.removeAllViews();
+        View divider = new View(this);
+        divider.setBackgroundColor(Theme.stroke);
+        bottomBar.addView(divider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(3), dp(6), dp(3));
+        LinearLayout.LayoutParams updateParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        updateParams.leftMargin = dp(4);
+        updateParams.rightMargin = dp(4);
+        row.addView(bottomCell(R.drawable.ic_refresh, "软件更新", !forkMode,
+                () -> setForkMode(false)), updateParams);
+        LinearLayout.LayoutParams forkParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        forkParams.leftMargin = dp(4);
+        forkParams.rightMargin = dp(4);
+        row.addView(bottomCell(R.drawable.ic_swap, "Fork 跟进", forkMode,
+                () -> setForkMode(true)), forkParams);
+        bottomBar.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+    }
+
+    private View bottomCell(int icon, String label, boolean active, final Runnable click) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        cell.setClickable(true);
+        LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        cellParams.leftMargin = dp(4);
+        cellParams.rightMargin = dp(4);
+        cell.setLayoutParams(cellParams);
+        if (active) {
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(Theme.soft);
+            background.setCornerRadius(dp(14));
+            cell.setBackground(background);
+        }
+
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setColorFilter(active ? Theme.accent : Theme.textSecondary);
+        cell.addView(image, new LinearLayout.LayoutParams(dp(21), dp(21)));
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(11f);
+        text.setTextColor(active ? Theme.accent : Theme.textSecondary);
+        text.getPaint().setFakeBoldText(active);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textParams.topMargin = dp(2);
+        cell.addView(text, textParams);
+
+        cell.setOnClickListener(v -> click.run());
+        return cell;
+    }
+
+    private void setForkMode(boolean on) {
+        forkMode = on;
+        if (screen != null) screen.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (forkRoot != null) forkRoot.setVisibility(on ? View.VISIBLE : View.GONE);
+        rebuildBottomBar();
+        if (on) {
+            if (searchInput != null) {
+                searchInput.clearFocus();
+                hideKeyboard();
+            }
+            if (forkPane != null) forkPane.onShown();
         }
     }
 
@@ -319,6 +474,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         super.onNewIntent(intent);
         setIntent(intent);
         handleIntent(intent);
+        if (intent != null && intent.getBooleanExtra("fork_mode", false)) {
+            setForkMode(true);
+        }
     }
 
     @Override
@@ -1559,7 +1717,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         showSheet(titleRes, body, false, null);
     }
 
-    private View choiceRow(String label, boolean checked, View.OnClickListener listener) {
+    View choiceRow(String label, boolean checked, View.OnClickListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1747,7 +1905,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * Token only. Atom is no longer a mode the user picks — the checker falls back to it by itself
      * when the API quota is gone, so exposing it as an option only invited a wrong choice.
      */
-    private void showFetchSheet() {
+    void showFetchSheet() {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
 
@@ -1812,6 +1970,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             if (replaced) UpdateChecker.resetBudget();
             updateHeader();
             toast(getString(R.string.saved));
+            if (forkMode && forkPane != null) forkPane.onTokenChanged();
             if (value.isEmpty()) {
                 quota.setText("当前额度：" + UpdateChecker.rateSummary());
             } else if (replaced) {
@@ -1854,6 +2013,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     public void onBackPressed() {
         if (sheetOverlay != null) {
             dismissSheet();
+            return;
+        }
+        if (forkMode) {
+            setForkMode(false);
             return;
         }
         if (selectionMode) {
@@ -2119,6 +2282,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     // ------------------------------------------------------------ sheet plumbing
 
     private void showSheet(int titleRes, View body, boolean tall, final Runnable onSave) {
+        showSheetText(getString(titleRes), body, tall, onSave);
+    }
+
+    /** 同一个底部面板，标题直接给字符串：Fork 页的菜单没有对应的 string 资源。 */
+    void showSheetText(CharSequence titleText, View body, boolean tall, final Runnable onSave) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_sheet);
@@ -2151,7 +2319,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         head.addView(close, buttonParams);
 
         TextView title = new TextView(this);
-        title.setText(titleRes);
+        title.setText(titleText);
         title.setTextColor(Theme.textPrimary);
         title.setTextSize(17f);
         title.setGravity(Gravity.CENTER);
@@ -2209,7 +2377,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         sheetOverlay = overlay;
 
-        Glass.blur(screen);
+        Glass.blur(forkMode && forkRoot != null ? forkRoot : screen);
 
         overlay.setAlpha(0f);
         root.setTranslationY(dp(24));
@@ -2245,6 +2413,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         scroll.setLayoutParams(params);
     }
 
+    void closeSheet() {
+        dismissSheet();
+    }
+
     private void dismissSheet() {
         final View overlay = sheetOverlay;
         sheetOverlay = null;
@@ -2254,6 +2426,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 ((ViewGroup) overlay.getParent()).removeView(overlay);
             }
             Glass.clear(screen);
+            if (forkRoot != null) Glass.clear(forkRoot);
         }).start();
     }
 
@@ -2281,6 +2454,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void addSheetRow(LinearLayout parent, int iconRes, int titleRes, String subtitle,
                              View.OnClickListener listener) {
+        addSheetRowText(parent, iconRes, getString(titleRes), subtitle, listener);
+    }
+
+    /** 同一条菜单行，标题是字符串而不是资源 id。 */
+    void addSheetRowText(LinearLayout parent, int iconRes, CharSequence titleText, String subtitle,
+                         View.OnClickListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2296,7 +2475,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
-        title.setText(titleRes);
+        title.setText(titleText);
         title.setTextColor(Theme.textPrimary);
         title.setTextSize(15f);
         texts.addView(title);
@@ -2394,7 +2573,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         void set(boolean value);
     }
 
-    private TextView sectionLabel(int textRes) {
+    TextView sectionLabel(int textRes) {
         TextView label = new TextView(this);
         label.setText(textRes);
         label.setTextColor(Theme.textPrimary);

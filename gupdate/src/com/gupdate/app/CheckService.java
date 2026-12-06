@@ -21,6 +21,10 @@ import android.os.Looper;
 public final class CheckService extends Service {
 
     static final String EXTRA_TOTAL = "total";
+    static final String EXTRA_LABEL = "label";
+    /** 软件更新和 Fork 跟进会同时占着这个服务，用引用计数决定真正起停的时机。 */
+    private static final java.util.concurrent.atomic.AtomicInteger holders =
+            new java.util.concurrent.atomic.AtomicInteger();
     private static final int NOTIFICATION_ID = 38991;
     /** Safety net: a run must never hold the process awake longer than this. */
     private static final long WATCHDOG_MS = 8L * 60L * 1000L;
@@ -28,8 +32,15 @@ public final class CheckService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     static void start(Context context, int total) {
+        start(context, null, total);
+    }
+
+    static synchronized void start(Context context, String label, int total) {
         if (context == null) return;
-        Intent intent = new Intent(context, CheckService.class).putExtra(EXTRA_TOTAL, total);
+        holders.incrementAndGet();
+        Intent intent = new Intent(context, CheckService.class)
+                .putExtra(EXTRA_TOTAL, total)
+                .putExtra(EXTRA_LABEL, label == null ? "" : label);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent);
@@ -39,12 +50,15 @@ public final class CheckService extends Service {
         } catch (Exception error) {
             // A refused start (background restrictions, missing notification permission) must not
             // take the check down with it — it just runs without the keep-alive.
+            holders.decrementAndGet();
             Crash.note(context, "前台服务启动失败：" + error);
         }
     }
 
-    static void stop(Context context) {
+    static synchronized void stop(Context context) {
         if (context == null) return;
+        if (holders.decrementAndGet() > 0) return;
+        holders.set(0);
         try {
             context.stopService(new Intent(context, CheckService.class));
         } catch (Exception ignored) {
@@ -59,12 +73,13 @@ public final class CheckService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         int total = intent == null ? 0 : intent.getIntExtra(EXTRA_TOTAL, 0);
+        String label = intent == null ? "" : intent.getStringExtra(EXTRA_LABEL);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, total),
+                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, label, total),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
-                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, total));
+                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, label, total));
             }
         } catch (Exception error) {
             Crash.note(this, "前台通知失败：" + error);
