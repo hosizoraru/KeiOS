@@ -4,7 +4,7 @@
 
 从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 184 KB。
 
-- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.13.6
+- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.13.7
 - 与 KeiOS 导出文件双向互通：`keios-github-tracks-yyMMdd-HHmm.json`
 
 ## 功能
@@ -21,6 +21,7 @@
 - StarList：我的 stars / 他人公开 / 分类链接，四档质量判定，已追踪不列出，筛后批量导入；同一套「添加项目」也在这一页，粘仓库链接可直接加进追踪列表，粘其它链接自动修正来源。
 - 外观：边到边 + 透明系统栏（关系统遮罩，无黑条），弹层用 RenderEffect 实时模糊做玻璃，API 31 以下自动降级。
 - 主题：深色 / 浅色 / 跟随系统。权限体检：逐项检测一键跳设置。
+- 备份与恢复：整个 App 的配置（设置、清单、清单页偏好、Token）导成一个 JSON，导入即恢复；只导出跟踪清单仍然兼容 KeiOS。
 
 ## 构建
 

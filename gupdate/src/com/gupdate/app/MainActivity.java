@@ -146,6 +146,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private float pullStartY;
     private String pendingExport;
+    /** true 时 pendingExport 是整机备份，写盘后的提示语不一样。 */
+    private boolean pendingBackup;
     private View sheetOverlay;
     private View screen;
 
@@ -209,7 +211,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         allItems.addAll(TrackStore.load(this));
 
-        findViewById(R.id.btnExport).setOnClickListener(v -> exportTracking());
+        findViewById(R.id.btnExport).setOnClickListener(v -> showExportSheet());
         findViewById(R.id.btnExport).setOnLongClickListener(v -> {
             try {
                 shareExport(buildExportJson());
@@ -659,6 +661,45 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
+    /** 导出分两种：整机备份（可恢复）与只给 KeiOS 的跟踪清单。 */
+    private void showExportSheet() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        addSheetRow(body, R.drawable.ic_share, R.string.export_backup,
+                getString(R.string.export_backup_hint), v -> {
+                    dismissSheet();
+                    exportBackup();
+                });
+        addSheetRow(body, R.drawable.ic_download, R.string.export_tracks,
+                getString(R.string.export_tracks_hint), v -> {
+                    dismissSheet();
+                    exportTracking();
+                });
+        showSheet(R.string.export_title, body, false, null);
+    }
+
+    /** 设置 + 清单 + 清单页偏好 + Token，一个文件；清单为空也允许备份。 */
+    private void exportBackup() {
+        String json;
+        try {
+            json = Backup.build(this, allItems, localTypes());
+        } catch (Exception error) {
+            toast(getString(R.string.export_failed, messageOf(error)));
+            return;
+        }
+        pendingExport = json;
+        pendingBackup = true;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, Backup.fileName());
+        try {
+            startActivityForResult(intent, REQ_EXPORT);
+        } catch (ActivityNotFoundException error) {
+            shareExport(json);
+        }
+    }
+
     private void pickFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -726,12 +767,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             out.write(pendingExport.getBytes(StandardCharsets.UTF_8));
             out.flush();
             out.close();
-            toast(getString(R.string.export_done, allItems.size()));
-            toast(getString(R.string.share_hint));
+            if (pendingBackup) {
+                toast(getString(R.string.export_backup_done, allItems.size()));
+            } else {
+                toast(getString(R.string.export_done, allItems.size()));
+                toast(getString(R.string.share_hint));
+            }
         } catch (Exception error) {
             toast(getString(R.string.export_failed, messageOf(error)));
         } finally {
             pendingExport = null;
+            pendingBackup = false;
         }
     }
 
@@ -761,8 +807,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         worker.execute(() -> {
             try {
                 String text = readUri(uri);
-                final ImportParser.Result result = ImportParser.parse(text);
-                main.post(() -> applyImport(result));
+                if (Backup.looksLikeBackup(text)) {
+                    final Backup.Snapshot snap = Backup.parse(text);
+                    main.post(() -> applyBackup(snap));
+                } else {
+                    final ImportParser.Result result = ImportParser.parse(text);
+                    main.post(() -> applyImport(result));
+                }
             } catch (final Exception error) {
                 main.post(() -> {
                     setState(getString(R.string.import_failed, messageOf(error)));
@@ -776,6 +827,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         setState("正在解析分享内容…");
         worker.execute(() -> {
             try {
+                if (Backup.looksLikeBackup(text)) {
+                    final Backup.Snapshot snap = Backup.parse(text);
+                    main.post(() -> applyBackup(snap));
+                    return;
+                }
                 final ImportParser.Result result = ImportParser.parse(text);
                 main.post(() -> applyImport(result));
             } catch (final Exception error) {
@@ -788,6 +844,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void applyImport(ImportParser.Result result) {
+        int[] counts = mergeItems(result);
+        setState("导入完成");
+        toast(getString(R.string.import_done, counts[0], counts[1], result.invalid, result.unsupported));
+    }
+
+    /** Merges parsed rows into the live list and persists; returns {added, updated}. */
+    private int[] mergeItems(ImportParser.Result result) {
         Map<String, TrackedItem> merged = new LinkedHashMap<>();
         for (TrackedItem item : allItems) {
             merged.put(item.id, item);
@@ -811,8 +874,31 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         autoMatchPackages();
         updateHeader();
         applyFilter();
-        setState("导入完成");
-        toast(getString(R.string.import_done, added, updated, result.invalid, result.unsupported));
+        return new int[]{added, updated};
+    }
+
+    /** Whole-app restore: 设置、清单页偏好、Token 和清单一起回来。 */
+    private void applyBackup(Backup.Snapshot snap) {
+        String beforeMode = settings == null ? "" : settings.displayMode;
+        boolean settingsRestored = Backup.applySettings(this, snap);
+        int[] counts = snap.tracked == null ? new int[]{0, 0} : mergeItems(snap.tracked);
+        settings = Settings.load(this);
+        sortMode = settings.sortMode;
+        orderAsc = settings.orderAsc;
+        filterMode = settings.filterMode;
+        updateHeader();
+        applyFilter();
+        setState(settingsRestored ? getString(R.string.restore_settings_applied) : "配置已恢复");
+        toast(getString(R.string.restore_done, Backup.describe(snap), counts[0], counts[1]));
+        // 主题与清单页偏好都是构建时读的，改了就得重建界面；只换设置不重建会「看着没变」。
+        if (settingsRestored && (!beforeMode.equals(settings.displayMode) || forkMode)) {
+            main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    recreate();
+                }
+            }, 900);
+        }
     }
 
     /** Keeps the last check result when re-importing an entry that already exists. */
@@ -1630,7 +1716,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }), weightParams());
         actions.addView(quickAction(R.drawable.ic_share, R.string.export_title, v -> {
             dismissSheet();
-            exportTracking();
+            showExportSheet();
         }), weightParams());
         actions.addView(quickAction(R.drawable.ic_download, R.string.import_title, v -> {
             dismissSheet();

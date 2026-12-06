@@ -24,6 +24,12 @@ final class Exporter {
      */
     static String build(List<TrackedItem> items, Map<String, String> localTypes)
             throws Exception {
+        return buildObject(items, localTypes).toString(2);
+    }
+
+    /** Same payload as {@link #build}, unformatted — used by the whole-app backup. */
+    static JSONObject buildObject(List<TrackedItem> items, Map<String, String> localTypes)
+            throws Exception {
         JSONArray array = new JSONArray();
         int preferPre = 0;
         int actions = 0;
@@ -76,12 +82,16 @@ final class Exporter {
         root.put("sourceCounts", sourceCounts);
         root.put("optionCounts", optionCounts);
         root.put("items", array);
-        return root.toString(2);
+        return root;
     }
 
     static String fileName() {
+        return fileName("keios-github-tracks-");
+    }
+
+    static String fileName(String prefix) {
         String stamp = new SimpleDateFormat("yyMMdd-HHmm", Locale.getDefault()).format(new Date());
-        return "keios-github-tracks-" + stamp + ".json";
+        return prefix + stamp + ".json";
     }
 
     private static JSONObject toJson(TrackedItem item, Map<String, String> localTypes) throws Exception {

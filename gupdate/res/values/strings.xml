@@ -61,8 +61,15 @@
     <string name="no_assets">这个 Release 没有附带文件</string>
     <string name="menu">菜单</string>
     <string name="clear">清空</string>
-    <string name="export_title">导出跟踪</string>
-    <string name="import_title">导入跟踪</string>
+    <string name="export_title">导出</string>
+    <string name="import_title">导入 / 恢复</string>
+    <string name="export_backup">完整备份</string>
+    <string name="export_backup_hint">设置、清单、清单页偏好、Token</string>
+    <string name="export_tracks">只导出清单</string>
+    <string name="export_tracks_hint">KeiOS 兼容，不含本机设置</string>
+    <string name="export_backup_done">已备份 %1$d 项，含设置与清单页偏好</string>
+    <string name="restore_done">已恢复 %1$s：清单新增 %2$d 项、更新 %3$d 项</string>
+    <string name="restore_settings_applied">设置已按备份覆盖</string>
     <string name="menu_starlist">StarList</string>
     <string name="menu_debug">调试</string>
     <string name="menu_sort">排序</string>
