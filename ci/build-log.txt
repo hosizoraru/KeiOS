@@ -88,7 +88,7 @@ Note: Recompile with -Xlint:deprecation for details.
 [4/6] d8
 [5/6] package
 [6/6] sign
--rw-r--r-- 1 runner runner 184K Dec  5 23:30 G-Update-1.12.13-unsigned.apk
+-rw-r--r-- 1 runner runner 211K Dec  6 07:50 G-Update-1.13.5-unsigned.apk
 OK (unsigned)
-+ ls -l G-Update-1.12.13-unsigned.apk
--rw-r--r-- 1 runner runner 187628 Dec  5 23:30 G-Update-1.12.13-unsigned.apk
++ ls -l G-Update-1.13.5-unsigned.apk
+-rw-r--r-- 1 runner runner 215701 Dec  6 07:50 G-Update-1.13.5-unsigned.apk
