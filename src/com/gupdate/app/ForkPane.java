@@ -1,0 +1,1954 @@
+package com.gupdate.app;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.text.Editable;
+import android.text.Spannable;
+import android.text.SpannableString;
+import android.text.style.StyleSpan;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 「Fork 跟进」页：把原来 Fork Hub 那个独立 app 的能力搬进 G-Update。
+ *
+ * 三块内容：
+ * 1) 更新：列出自家的 fork，和上游 compare，只有「落后且本地没改动」才允许快进；
+ * 2) 仓库：全部 fork 的清单，勾选参与检测的那几项；
+ * 3) 打包清单：只读展示控制仓库里的 release-targets.json（打包流水线按它出 Release）。
+ *
+ * 页面不继承 Activity，根视图由这里自建，外观全部取 Theme 里的同一套颜色，所以和
+ * 「软件更新」页共用主题、共用底栏，深色浅色切换都不用单独处理。
+ */
+final class ForkPane {
+
+    private static final String API = "https://api.github.com";
+
+    private static final String[] MIRRORS = {
+            "https://raw.githubusercontent.com/shinnaluo/fork-hub/main/",
+            "https://cdn.jsdelivr.net/gh/shinnaluo/fork-hub@main/",
+            "https://fastly.jsdelivr.net/gh/shinnaluo/fork-hub@main/",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/shinnaluo/fork-hub/main/",
+            "https://ghfast.top/https://raw.githubusercontent.com/shinnaluo/fork-hub/main/"
+    };
+
+    private static final int TAB_UPDATE = 0;
+    private static final int TAB_REPOS = 1;
+    private static final int TAB_TARGETS = 2;
+
+    private final Activity act;
+    private final MainActivity main;
+    private final SharedPreferences prefs;
+    private final LinearLayout root;
+    private final LinearLayout toolbar;
+    private final LinearLayout summaryHost;
+    private final LinearLayout content;
+    private final TextView hintView;
+    private final TextView[] tabCells = new TextView[3];
+
+    private String hub;
+    private String login = "";
+    private String scopes = "";
+    private int rateLeft = -1;
+
+    private JSONArray forks;
+    private final Map<String, String[]> results = new HashMap<>();
+    private final Map<String, String> kinds = new HashMap<>();
+    private final Set<String> selected = new HashSet<>();
+
+    private String targetsRaw;
+    private String targetsErr;
+    private boolean targetsLoading;
+
+    private int tab = TAB_UPDATE;
+    private int filter = 0;
+    private int kindFilter = -1;
+    private String query = "";
+    private int sortRepos = 0;
+    private int sortTargets = 0;
+    private boolean sortAsc = false;
+
+    private long lastAt;
+    private boolean busy;
+    private long busySince;
+    private boolean autoTried;
+    private String busyRepo = "";
+    private String actionMsg = "";
+    private String lastError = "";
+
+    ForkPane(MainActivity activity) {
+        this.act = activity;
+        this.main = activity;
+        this.prefs = activity.getSharedPreferences("fork_pane", Context.MODE_PRIVATE);
+        this.hub = prefs.getString("hub", "shinnaluo/fork-hub");
+        this.sortRepos = prefs.getInt("sortRepos", 0);
+        this.sortTargets = prefs.getInt("sortTargets", 0);
+        this.sortAsc = prefs.getBoolean("sortAsc", true);
+        this.lastAt = prefs.getLong("lastAt", 0L);
+        if (this.sortRepos > 1) this.sortRepos = 1;
+        loadCache();
+
+        root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Theme.surface);
+        root.setPadding(dp(14), dp(12), dp(14), 0);
+
+        root.addView(header());
+
+        hintView = line("", 12, Theme.textSecondary, false);
+        hintView.setPadding(0, dp(6), 0, 0);
+        hintView.setTextIsSelectable(true);
+        hintView.setVisibility(View.GONE);
+        root.addView(hintView);
+
+        summaryHost = new LinearLayout(activity);
+        summaryHost.setOrientation(LinearLayout.VERTICAL);
+        summaryHost.setPadding(0, dp(10), 0, 0);
+        root.addView(summaryHost);
+
+        toolbar = new LinearLayout(activity);
+        toolbar.setOrientation(LinearLayout.VERTICAL);
+        toolbar.setPadding(0, dp(8), 0, 0);
+        root.addView(toolbar);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, dp(8), 0, dp(14));
+        content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Edge.fit(root);
+        render();
+    }
+
+    View view() {
+        return root;
+    }
+
+    /**
+     * 上一次跑被打断（进程被杀、系统冻住）时 busy 会一直挂着，刷新按钮点了也没反应。
+     * 超过 3 分钟还挂着就当作死掉，清状态、收掉残留的进度通知。
+     */
+    private void recoverStaleRun() {
+        if (!busy || busySince <= 0) return;
+        if (System.currentTimeMillis() - busySince < 180000L) return;
+        busy = false;
+        busySince = 0;
+        busyRepo = "";
+        actionMsg = "上次检测被系统打断，重新跑一次";
+        ForkNotify.cancel(act);
+        Crash.note(act, "fork run watchdog reset");
+    }
+
+    /** 冷启动时由 MainActivity 调一次：和「软件更新」的自动检测并行跑，不用先切到这一页。 */
+    void kickoff() {
+        if (autoTried || busy || !results.isEmpty() || token().isEmpty()) return;
+        autoTried = true;
+        refreshAll();
+    }
+
+    /** 底栏切回来时调用：没刷新过就自动跑一次。 */
+    void onShown() {
+        recoverStaleRun();
+        render();
+        if (!autoTried && !busy && results.isEmpty() && !token().isEmpty()) {
+            autoTried = true;
+            refreshAll();
+        }
+    }
+
+    // ------------------------------------------------------------ 结构
+
+    private View header() {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = line("Fork 跟进", 24, Theme.textPrimary, true);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(circleButton(R.drawable.ic_refresh, this::refreshAll));
+        row.addView(circleButton(R.drawable.ic_more, this::showMenu));
+        return row;
+    }
+
+    private View circleButton(int icon, final Runnable click) {
+        ImageView view = new ImageView(act);
+        view.setImageResource(icon);
+        view.setBackgroundResource(R.drawable.bg_float);
+        view.setPadding(dp(9), dp(9), dp(9), dp(9));
+        view.setColorFilter(Theme.iconTint);
+        view.setOnClickListener(v -> click.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(40), dp(40));
+        params.leftMargin = dp(8);
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    /** 页面切换：和「软件更新」卡里那条分段栏同一套尺寸、同一套选中态。 */
+    private View segments() {
+        LinearLayout wrap = new LinearLayout(act);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setBackgroundResource(R.drawable.bg_chip);
+        wrap.setPadding(dp(3), dp(3), dp(3), dp(3));
+
+        String[] labels = {"更新", "仓库", "打包清单"};
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView cell = new TextView(act);
+            cell.setText(labels[i]);
+            cell.setTextSize(12f);
+            cell.setGravity(Gravity.CENTER);
+            cell.setMinHeight(dp(28));
+            cell.setPadding(0, dp(5), 0, dp(5));
+            cell.setOnClickListener(v -> {
+                if (tab == index) return;
+                tab = index;
+                render();
+                if (index == TAB_TARGETS) loadTargets();
+            });
+            tabCells[i] = cell;
+            wrap.addView(cell, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return wrap;
+    }
+
+    private void styleTabs() {
+        for (int i = 0; i < tabCells.length; i++) {
+            TextView cell = tabCells[i];
+            if (cell == null) continue;
+            boolean on = tab == i;
+            cell.setTextColor(on ? Theme.textPrimary : Theme.textSecondary);
+            cell.setBackgroundResource(on ? R.drawable.bg_seg_on : 0);
+            cell.getPaint().setFakeBoldText(on);
+            cell.invalidate();
+        }
+    }
+
+    private void render() {
+        summaryHost.removeAllViews();
+        summaryHost.addView(summaryCard(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        styleTabs();
+        styleHint();
+        toolbar.removeAllViews();
+        if (tab == TAB_REPOS) buildRepoBar();
+        renderList();
+    }
+
+    private void styleHint() {
+        if (busy) return;
+        if (lastError.length() > 0) {
+            setHint(lastError, Theme.danger);
+            return;
+        }
+        if (filter != 0 && tab == TAB_UPDATE) {
+            String[] names = {"", "可更新", "待核实", "失败", "已最新"};
+            setHint("筛选中：" + names[Math.min(filter, 4)] + " · 再点一下同一个统计格就回到全部",
+                    Theme.textSecondary);
+            return;
+        }
+        if (kindFilter >= 0 && tab == TAB_TARGETS) {
+            String[] names = {"APK 软件", "HA 集成", "面具模块", "其他"};
+            setHint("筛选中：" + names[Math.min(kindFilter, 3)] + " · 再点一下同一个统计格就回到全部",
+                    Theme.textSecondary);
+            return;
+        }
+        if (actionMsg.length() > 0) {
+            setHint(actionMsg, Theme.textSecondary);
+            return;
+        }
+        setHint("", Theme.textSecondary);
+    }
+
+    private void setHint(String text, int color) {
+        String value = text == null ? "" : text;
+        hintView.setTextColor(color);
+        hintView.setText(value);
+        hintView.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private String accountLine() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(login.length() > 0 ? "@" + login : "未登录");
+        if (scopes != null && scopes.length() > 0) sb.append(" · ").append(scopes);
+        return sb.toString();
+    }
+
+    // ------------------------------------------------------------ 工具条
+
+    /** 「仓库」页：搜索框 + 已选摘要 + 全选/全不选，样式照「软件更新」那条搜索栏。 */
+    private void buildRepoBar() {
+        LinearLayout bar = new LinearLayout(act);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundResource(R.drawable.bg_search);
+        bar.setMinimumHeight(dp(46));
+        bar.setPadding(dp(12), 0, dp(8), 0);
+
+        ImageView icon = new ImageView(act);
+        icon.setImageResource(R.drawable.ic_search);
+        icon.setColorFilter(Theme.textSecondary);
+        bar.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        final EditText field = new EditText(act);
+        field.setHint("搜索 fork（owner/repo）");
+        field.setSingleLine(true);
+        field.setTextSize(14f);
+        field.setTextColor(Theme.textPrimary);
+        field.setHintTextColor(Theme.textFaint);
+        field.setBackground(null);
+        field.setPadding(dp(8), dp(11), 0, dp(11));
+        field.setText(query);
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                query = s.toString().trim();
+                renderList();
+            }
+        });
+        bar.addView(field, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clear = line("清空", 13, Theme.textSecondary, false);
+        clear.setPadding(dp(10), dp(10), dp(6), dp(10));
+        clear.setOnClickListener(v -> {
+            if (field.getText().length() > 0) field.setText("");
+        });
+        bar.addView(clear);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barParams.topMargin = dp(2);
+        toolbar.addView(bar, barParams);
+
+        int total = forks == null ? 0 : forks.length();
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, 0);
+        row.addView(line("已选 " + selected.size() + "/" + total, 12, Theme.textSecondary, false));
+        row.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView all = chip("全选", false, () -> {
+            selected.clear();
+            if (forks != null) {
+                for (int i = 0; i < forks.length(); i++) {
+                    JSONObject o = forks.optJSONObject(i);
+                    if (o != null) selected.add(o.optString("full_name"));
+                }
+            }
+            saveSelection();
+            render();
+        });
+        row.addView(all);
+        TextView none = chip("全不选", false, () -> {
+            selected.clear();
+            saveSelection();
+            render();
+        });
+        LinearLayout.LayoutParams noneParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noneParams.leftMargin = dp(6);
+        row.addView(none, noneParams);
+        toolbar.addView(row);
+    }
+
+    private void showSortSheet(final boolean targets) {
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+        if (!targets) {
+            TextView note = line("先按状态分组：可更新 → 已分叉 → 上游重写 → 待核实 → 失败 → 领先未提交 → 已最新；"
+                    + "组内再按下面选的方式排。", 11.5f, Theme.textFaint, false);
+            note.setLineSpacing(dp(2), 1f);
+            note.setPadding(dp(18), 0, dp(18), dp(8));
+            body.addView(note);
+        }
+        final String[] labels = targets
+                ? new String[]{"按类型", "按名称", "按分支"}
+                : new String[]{"按名称", "按项目类型"};
+        int current = targets ? sortTargets : sortRepos;
+        if (current < 0 || current >= labels.length) current = 0;
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            body.addView(main.choiceRow(labels[i], i == current, v -> {
+                main.closeSheet();
+                if (targets) {
+                    sortTargets = index;
+                    prefs.edit().putInt("sortTargets", index).apply();
+                } else {
+                    sortRepos = index;
+                    prefs.edit().putInt("sortRepos", index).apply();
+                }
+                render();
+            }));
+        }
+        View divider = new View(act);
+        divider.setBackgroundColor(Theme.stroke);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2));
+        dividerParams.leftMargin = dp(18);
+        dividerParams.rightMargin = dp(18);
+        dividerParams.topMargin = dp(6);
+        dividerParams.bottomMargin = dp(6);
+        body.addView(divider, dividerParams);
+        body.addView(main.choiceRow(sortAsc ? "正序 ↑" : "倒序 ↓", false, v -> {
+            main.closeSheet();
+            sortAsc = !sortAsc;
+            prefs.edit().putBoolean("sortAsc", sortAsc).apply();
+            render();
+        }));
+        main.showSheetText(targets ? "清单排序" : "仓库排序", body, false, null);
+    }
+
+    // ------------------------------------------------------------ 列表
+
+    private void renderList() {
+        content.removeAllViews();
+        if (tab != TAB_TARGETS && token().isEmpty()) {
+            content.addView(tokenCard());
+            return;
+        }
+        if (tab == TAB_TARGETS) {
+            renderTargets();
+            return;
+        }
+        if (forks == null) {
+            content.addView(emptyCard(token().isEmpty()
+                    ? "还没读到 fork。点右上角刷新，第一次会问你要 GitHub token。"
+                    : "还没有数据，点右上角刷新。"));
+            return;
+        }
+        if (tab == TAB_UPDATE && results.isEmpty()) {
+            content.addView(emptyCard("还没比对过。点右上角刷新，会逐个和上游比较提交。"));
+            return;
+        }
+        List<JSONObject> rows = visibleForks();
+        if (rows.isEmpty()) {
+            content.addView(emptyCard(tab == TAB_UPDATE
+                    ? (filter == 0 ? "没有需要处理的仓库。" : "这个筛选下没有仓库。")
+                    : "没有匹配的 fork。"));
+            return;
+        }
+        for (JSONObject repo : rows) content.addView(forkCard(repo));
+    }
+
+    private List<JSONObject> visibleForks() {
+        List<JSONObject> out = new ArrayList<>();
+        List<JSONObject> all = sortedForks();
+        for (JSONObject repo : all) {
+            String full = repo.optString("full_name");
+            if (tab == TAB_REPOS) {
+                if (query.length() > 0 && full.toLowerCase(Locale.ROOT).indexOf(
+                        query.toLowerCase(Locale.ROOT)) < 0) continue;
+                out.add(repo);
+                continue;
+            }
+            String[] r = results.get(full);
+            if (r == null) continue;
+            String status = r[0];
+            boolean keep;
+            switch (filter) {
+                case 1:
+                    keep = "ahead".equals(status);
+                    break;
+                case 2:
+                    keep = "diverged".equals(status) || "unknown".equals(status)
+                            || "upstream_rewritten".equals(status);
+                    break;
+                case 3:
+                    keep = "error".equals(status);
+                    break;
+                case 4:
+                    keep = "behind".equals(status) || "identical".equals(status);
+                    break;
+                default:
+                    keep = true;
+            }
+            if (keep) out.add(repo);
+        }
+        return out;
+    }
+
+    /**
+     * 顶部那张卡：和「软件更新」用的是同一张——渐变底、标题 + 标签、右侧状态胶囊、
+     * 下面一排统计胶囊，最底下那条分段栏就是页面切换。
+     */
+    private View summaryCard() {
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_header);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        if (tab == TAB_TARGETS) buildTargetsCard(card);
+        else buildSyncCard(card);
+        LinearLayout.LayoutParams segParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        segParams.topMargin = dp(10);
+        card.addView(segments(), segParams);
+        return card;
+    }
+
+    private void buildSyncCard(LinearLayout card) {
+        int total = 0, ahead = 0, pending = 0, failed = 0;
+        for (Map.Entry<String, String[]> entry : results.entrySet()) {
+            String[] r = entry.getValue();
+            total++;
+            if (r == null || r.length == 0) {
+                failed++;
+                continue;
+            }
+            if ("ahead".equals(r[0])) ahead++;
+            else if ("diverged".equals(r[0]) || "unknown".equals(r[0])
+                    || "upstream_rewritten".equals(r[0])) pending++;
+            else if ("error".equals(r[0])) failed++;
+        }
+        int upto = Math.max(0, total - ahead - pending - failed);
+
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(line("仓库同步", 17, Theme.textPrimary, true));
+        TextView tag = line("API", 10.5f, Theme.accent, false);
+        tag.setBackgroundResource(R.drawable.bg_tag);
+        tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagParams.leftMargin = dp(8);
+        top.addView(tag, tagParams);
+
+        top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        top.addView(softPill(accountAgo()));
+        LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stateParams.leftMargin = dp(6);
+        top.addView(statePill(total), stateParams);
+        card.addView(top);
+
+        LinearLayout stats = new LinearLayout(act);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statsParams.topMargin = dp(9);
+        card.addView(stats, statsParams);
+        stats.addView(statPill("可更新", ahead, Theme.accent, 1), weight());
+        stats.addView(statPill("待核实", pending, 0xFFB26A00, 2), weight());
+        stats.addView(statPill("失败", failed, Theme.danger, 3), weight());
+        stats.addView(statPill("已最新", upto, Theme.good, 4), weight());
+    }
+
+    private void buildTargetsCard(LinearLayout card) {
+        int total = 0, apk = 0, ha = 0, mod = 0, other = 0;
+        JSONArray items = targetsArray();
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                total++;
+                int index = kindIndex(item.optString("kind"));
+                if (index == 0) apk++;
+                else if (index == 1) ha++;
+                else if (index == 2) mod++;
+                else other++;
+            }
+        }
+
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(line("打包清单", 17, Theme.textPrimary, true));
+        TextView tag = line("只读", 10.5f, Theme.textSecondary, false);
+        tag.setBackgroundResource(R.drawable.bg_tag);
+        tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagParams.leftMargin = dp(8);
+        top.addView(tag, tagParams);
+        top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        top.addView(softPill(total + " 个目标"));
+        TextView reload = line("重新读取", 10.5f, Theme.accent, false);
+        reload.setBackgroundResource(R.drawable.bg_tag);
+        reload.setPadding(dp(9), dp(3), dp(9), dp(3));
+        reload.setOnClickListener(v -> loadTargets());
+        LinearLayout.LayoutParams reloadParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reloadParams.leftMargin = dp(6);
+        top.addView(reload, reloadParams);
+        card.addView(top);
+
+        LinearLayout stats = new LinearLayout(act);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statsParams.topMargin = dp(9);
+        card.addView(stats, statsParams);
+        stats.addView(kindPill("APK", apk, Theme.accent, 0), weight());
+        stats.addView(kindPill("HA", ha, Theme.good, 1), weight());
+        stats.addView(kindPill("模块", mod, 0xFF8B5CF6, 2), weight());
+        stats.addView(kindPill("其他", other, Theme.textSecondary, 3), weight());
+    }
+
+    private JSONArray targetsArray() {
+        if (targetsRaw == null) return null;
+        try {
+            return new JSONObject(targetsRaw).optJSONArray("targets");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int kindIndex(String kind) {
+        String value = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+        if (value.equals("android") || value.equals("apk") || value.equals("app")) return 0;
+        if (value.equals("ha") || value.equals("ha-integration") || value.equals("hacs")
+                || value.equals("integration")) return 1;
+        if (value.equals("module") || value.equals("magisk") || value.equals("magisk-module")) return 2;
+        return 3;
+    }
+
+    private View kindPill(String label, int value, int color, final int index) {
+        boolean on = kindFilter == index;
+        SpannableString text = new SpannableString(label + " " + value);
+        text.setSpan(new StyleSpan(Typeface.BOLD), label.length() + 1, text.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView view = new TextView(act);
+        view.setText(text, TextView.BufferType.SPANNABLE);
+        view.setTextSize(11.5f);
+        view.setGravity(Gravity.CENTER);
+        view.setSingleLine(true);
+        view.setPadding(dp(3), dp(7), dp(3), dp(7));
+        view.setTextColor(color);
+        view.setBackground(round(withAlpha(color, on ? 0x26 : 0x0F), 10,
+                withAlpha(color, on ? 0x66 : 0x26)));
+        view.setOnClickListener(v -> {
+            kindFilter = kindFilter == index ? -1 : index;
+            render();
+        });
+        return view;
+    }
+
+    private String accountAgo() {
+        String when = agoText();
+        return login.length() > 0 ? "@" + login + " · " + when : when;
+    }
+
+    private TextView softPill(String text) {
+        TextView view = line(text, 10.5f, Theme.textSecondary, false);
+        view.setBackgroundResource(R.drawable.bg_tag);
+        view.setPadding(dp(8), dp(3), dp(8), dp(3));
+        return view;
+    }
+
+    private TextView statePill(int total) {
+        TextView view;
+        if (busy) {
+            view = line("刷新中…", 10.5f, Theme.accent, false);
+            view.setBackgroundResource(R.drawable.bg_tag);
+        } else if (total > 0) {
+            view = line("已刷新", 10.5f, Theme.good, false);
+            view.setBackgroundResource(R.drawable.bg_chip_green);
+        } else {
+            view = line("刷新", 10.5f, Theme.accent, false);
+            view.setBackgroundResource(R.drawable.bg_tag);
+        }
+        view.setPadding(dp(9), dp(3), dp(9), dp(3));
+        view.setOnClickListener(v -> refreshAll());
+        return view;
+    }
+
+    private String agoText() {
+        if (lastAt <= 0) return "还没刷新";
+        long minutes = Math.max(0, (System.currentTimeMillis() - lastAt) / 60000L);
+        if (minutes < 1) return "刚刚";
+        if (minutes < 60) return minutes + " 分钟前";
+        long hours = minutes / 60;
+        if (hours < 24) return hours + " 小时前";
+        return hours / 24 + " 天前";
+    }
+
+    private View statPill(String label, int value, int color, final int index) {
+        boolean on = filter == index;
+        SpannableString text = new SpannableString(label + " " + value);
+        text.setSpan(new StyleSpan(Typeface.BOLD), label.length() + 1, text.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView view = new TextView(act);
+        view.setText(text, TextView.BufferType.SPANNABLE);
+        view.setTextSize(11.5f);
+        view.setGravity(Gravity.CENTER);
+        view.setSingleLine(true);
+        view.setPadding(dp(3), dp(7), dp(3), dp(7));
+        view.setTextColor(color);
+        view.setBackground(round(withAlpha(color, on ? 0x26 : 0x0F), 10,
+                withAlpha(color, on ? 0x66 : 0x26)));
+        view.setOnClickListener(v -> {
+            if (tab != TAB_UPDATE) {
+                tab = TAB_UPDATE;
+                filter = index;
+            } else {
+                filter = filter == index ? 0 : index;
+            }
+            render();
+        });
+        return view;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.leftMargin = dp(3);
+        params.rightMargin = dp(3);
+        return params;
+    }
+
+    private View forkCard(final JSONObject repo) {
+        final String full = repo.optString("full_name");
+        final String branch = repo.optString("default_branch", "main");
+        String[] r = results.get(full);
+        String kind = kinds.get(full);
+
+        LinearLayout card = card();
+
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(badge(full, kind));
+
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(line(shortName(full), 15, Theme.textPrimary, true));
+        JSONObject parent = repo.optJSONObject("parent");
+        String upstream = parent == null ? "" : parent.optString("full_name", "");
+        col.addView(line(upstream.length() > 0 ? "上游 " + upstream : "上游未解析",
+                11, Theme.textFaint, false));
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colParams.leftMargin = dp(10);
+        top.addView(col, colParams);
+
+        if (tab == TAB_REPOS) {
+            boolean on = selected.contains(full);
+            TextView mark = line(on ? "✓" : "○", 18, on ? Theme.accent : Theme.textFaint, false);
+            mark.setGravity(Gravity.CENTER);
+            top.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        } else {
+            top.addView(tagChip(kindLabel(kind), kindColor(kind)));
+        }
+        card.addView(top);
+
+        if (r != null && r.length > 0) {
+            card.addView(line(statusText(r), 12.5f, statusColor(r[0]), false));
+            if (r.length > 4 && r[4] != null && r[4].length() > 0) {
+                card.addView(line(r[4], 11, Theme.textFaint, false));
+            }
+        } else {
+            card.addView(line(selected.contains(full) ? "已选，刷新后参与对比" : "未选",
+                    12, Theme.textFaint, false));
+        }
+
+        if (tab == TAB_UPDATE) {
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, dp(10), 0, 0);
+
+            if (r != null && "ahead".equals(r[0])) {
+                boolean running = full.equals(busyRepo);
+                TextView go = pill(running ? "更新中…" : "快进更新", true,
+                        () -> confirmUpdate(repo, branch, full));
+                row.addView(go);
+                row.addView(gap());
+            }
+            row.addView(pill(busyRepo.equals(full) && busy ? "派发中…" : "打包", false,
+                    () -> doBuild(repo, kind)));
+            row.addView(gap());
+            final String url = r != null && r.length > 3 && r[3].length() > 0
+                    ? r[3] : "https://github.com/" + full;
+            row.addView(pill("对比", false, () -> open(url)));
+            card.addView(row);
+        } else {
+            card.setOnClickListener(v -> {
+                if (!selected.add(full)) selected.remove(full);
+                saveSelection();
+                renderList();
+            });
+            card.setOnLongClickListener(v -> {
+                open("https://github.com/" + full);
+                return true;
+            });
+        }
+        return card;
+    }
+
+    private View gap() {
+        View view = new View(act);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(8), 1));
+        return view;
+    }
+
+    private View badge(String full, String kind) {
+        TextView view = new TextView(act);
+        String name = shortName(full);
+        view.setText(name.length() > 0 ? name.substring(0, 1).toUpperCase(Locale.ROOT) : "?");
+        view.setTextSize(15f);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        int color = kindColor(kind);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER);
+        view.setBackground(round(withAlpha(color, 0x22), 18, withAlpha(color, 0x55)));
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        return view;
+    }
+
+    private TextView tagChip(String label, int color) {
+        TextView view = new TextView(act);
+        view.setText(label);
+        view.setTextSize(10.5f);
+        view.setTextColor(color);
+        view.setPadding(dp(8), dp(3), dp(8), dp(3));
+        view.setBackground(round(withAlpha(color, 0x1A), 8, withAlpha(color, 0x44)));
+        return view;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private String statusText(String[] r) {
+        String status = r[0];
+        if ("ahead".equals(status)) return "落后上游 " + r[1] + " 个提交 · 可快进";
+        if ("diverged".equals(status)) return "已分叉 · 落后 " + r[1] + " / 领先 " + r[2];
+        if ("upstream_rewritten".equals(status)) return "上游重写了历史 · 需要手动处理";
+        if ("behind".equals(status)) return "领先上游 " + r[2] + " 个提交（上游没新提交）";
+        if ("identical".equals(status)) return "已是最新";
+        if ("unknown".equals(status)) return "上游未解析";
+        if ("error".equals(status)) return "对比失败";
+        return status;
+    }
+
+    private int statusColor(String status) {
+        if ("ahead".equals(status)) return Theme.danger;
+        if ("diverged".equals(status) || "upstream_rewritten".equals(status)) return 0xFFB26A00;
+        if ("behind".equals(status) || "identical".equals(status)) return Theme.good;
+        return Theme.textSecondary;
+    }
+
+    private View emptyCard(String message) {
+        LinearLayout card = card();
+        TextView view = line(message, 12.5f, Theme.textSecondary, false);
+        view.setLineSpacing(dp(3), 1f);
+        card.addView(view);
+        return card;
+    }
+
+    // ------------------------------------------------------------ 清单
+
+    private void renderTargets() {
+        if (targetsRaw == null && targetsErr == null && !targetsLoading) {
+            loadTargets();
+            return;
+        }
+        content.removeAllViews();
+        if (targetsRaw == null) {
+            content.addView(emptyCard(targetsLoading
+                    ? "正在读取 release-targets.json…"
+                    : "读不到 release-targets.json。" + (targetsErr == null ? "" : "\n" + targetsErr)));
+            return;
+        }
+        JSONArray items = null;
+        try {
+            items = new JSONObject(targetsRaw).optJSONArray("targets");
+        } catch (Throwable error) {
+            content.addView(emptyCard("release-targets.json 解析失败：" + messageOf(error)));
+            return;
+        }
+        if (items == null) {
+            content.addView(emptyCard("release-targets.json 里没有 targets 数组。"));
+            return;
+        }
+
+        LinearLayout note = new LinearLayout(act);
+        note.setOrientation(LinearLayout.VERTICAL);
+        note.setBackgroundResource(R.drawable.bg_box);
+        note.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView line1 = line("打包流水线照这份清单给 fork 出 Release：哪些仓库、什么类型、哪个分支，"
+                + "都写在 fork-hub 的 release-targets.json 里。手机端只读。", 11.5f,
+                Theme.textSecondary, false);
+        line1.setLineSpacing(dp(3), 1f);
+        note.addView(line1);
+        TextView line2 = line("和「仓库」页的勾选不重复：勾选只决定这台手机对比谁，不会写回仓库。",
+                11.5f, Theme.textFaint, false);
+        line2.setLineSpacing(dp(3), 1f);
+        line2.setPadding(0, dp(4), 0, 0);
+        note.addView(line2);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteParams.bottomMargin = dp(10);
+        content.addView(note, noteParams);
+
+        List<JSONObject> ordered = sortedTargets(items);
+        int shown = 0;
+        for (JSONObject target : ordered) {
+            if (kindFilter >= 0 && kindIndex(target.optString("kind")) != kindFilter) continue;
+            content.addView(targetCard(target));
+            shown++;
+        }
+        if (shown == 0) content.addView(emptyCard("这个类型下没有目标。"));
+    }
+
+    private View targetCard(final JSONObject target) {
+        final String repo = target.optString("repo");
+        String kind = target.optString("kind");
+        String branch = target.optString("branch", "main");
+
+        LinearLayout card = card();
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(badge(repo, kind));
+
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(line(repo, 14.5f, Theme.textPrimary, true));
+        col.addView(line("分支 " + branch, 11, Theme.textFaint, false));
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colParams.leftMargin = dp(10);
+        top.addView(col, colParams);
+        top.addView(tagChip(kindLabel(kind), kindColor(kind)));
+        card.addView(top);
+
+        card.setOnClickListener(v -> {
+            if (repo.length() > 0) open("https://github.com/" + repo);
+        });
+        return card;
+    }
+
+    private void loadTargets() {
+        if (targetsLoading) return;
+        targetsLoading = true;
+        targetsErr = null;
+        if (tab == TAB_TARGETS) renderTargets();
+        new Thread(() -> {
+            String body = null;
+            String lastError = null;
+            for (String mirror : MIRRORS) {
+                try {
+                    body = fetch(mirror + "release-targets.json", 6000, 10000);
+                    if (body != null && body.trim().length() > 0) break;
+                } catch (Throwable error) {
+                    lastError = messageOf(error);
+                }
+            }
+            final String raw = body;
+            final String error = lastError;
+            act.runOnUiThread(() -> {
+                targetsLoading = false;
+                targetsRaw = raw;
+                targetsErr = raw == null
+                        ? ("镜像全部失败：" + (error == null ? "超时" : error))
+                        : null;
+                if (tab == TAB_TARGETS) renderTargets();
+            });
+        }).start();
+    }
+
+    private List<JSONObject> sortedTargets(JSONArray items) {
+        List<JSONObject> out = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null) out.add(item);
+        }
+        Collections.sort(out, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                int result;
+                if (sortTargets == 1) {
+                    result = a.optString("repo").compareToIgnoreCase(b.optString("repo"));
+                } else if (sortTargets == 2) {
+                    result = a.optString("branch", "main")
+                            .compareToIgnoreCase(b.optString("branch", "main"));
+                } else {
+                    result = kindLabel(a.optString("kind"))
+                            .compareTo(kindLabel(b.optString("kind")));
+                }
+                if (result == 0) {
+                    result = a.optString("repo").compareToIgnoreCase(b.optString("repo"));
+                }
+                return sortAsc ? result : -result;
+            }
+        });
+        return out;
+    }
+
+    // ------------------------------------------------------------ 刷新 / 更新 / 打包
+
+    private void refreshAll() {
+        recoverStaleRun();
+        if (busy) {
+            toast("正在跑，等这次跑完");
+            return;
+        }
+        if (token().isEmpty()) {
+            openToken();
+            return;
+        }
+        busy = true;
+        actionMsg = "";
+        lastError = "";
+        busySince = System.currentTimeMillis();
+        setHint("正在读取账号…", Theme.textSecondary);
+        render();
+        // 前台服务保命：切到后台会被系统冻住，socket 停摆，这一跑就卡在半路。
+        CheckService.start(act, "Fork 跟进", selected.size());
+
+        new Thread(() -> {
+            String failure = null;
+            try {
+                JSONObject me = new JSONObject(api("/user"));
+                login = me.optString("login", "");
+                scopes = fetchScopes();
+            } catch (Throwable error) {
+                failure = apiError(error);
+            }
+            if (failure == null) {
+                try {
+                    JSONArray array = new JSONArray();
+                    for (int page = 1; page <= 4; page++) {
+                        String body = api("/user/repos?per_page=100&affiliation=owner"
+                                + "&sort=updated&page=" + page);
+                        JSONArray pageArray = new JSONArray(body);
+                        for (int i = 0; i < pageArray.length(); i++) {
+                            JSONObject item = pageArray.optJSONObject(i);
+                            if (item != null && item.optBoolean("fork", false)) array.put(item);
+                        }
+                        if (pageArray.length() < 100) break;
+                    }
+                    forks = array;
+                    prefs.edit().putString("forks", array.toString()).apply();
+                    if (!prefs.getBoolean("selectedReady", false)) {
+                        selected.clear();
+                        for (int i = 0; i < array.length(); i++) {
+                            JSONObject item = array.optJSONObject(i);
+                            if (item != null) selected.add(item.optString("full_name"));
+                        }
+                        saveSelection();
+                    }
+                } catch (Throwable error) {
+                    if (forks == null) failure = apiError(error);
+                }
+            }
+
+            if (failure == null && forks != null) {
+                List<JSONObject> todo = selectedForks();
+                results.clear();
+                ForkNotify.progress(act, 0, todo.size(), 0, null);
+
+                for (JSONObject repo : todo) {
+                    String full = repo.optString("full_name");
+                    String branch = repo.optString("default_branch", "main");
+                    String kind = detectKind(full, branch);
+                    if (kind.length() > 0) kinds.put(full, kind);
+                }
+                saveKinds();
+
+                int index = 0;
+                for (JSONObject repo : todo) {
+                    index++;
+                    final int current = index;
+                    final int total = todo.size();
+                    final String full = repo.optString("full_name");
+                    act.runOnUiThread(() -> {
+                        setHint("正在对比 " + current + "/" + total + "：" + full,
+                                Theme.textSecondary);
+                        ForkNotify.progress(act, current, total, aheadCount(),
+                                current + "/" + total + " · " + shortName(full));
+                    });
+                    try {
+                        results.put(full, compare(repo));
+                    } catch (Throwable error) {
+                        results.put(full, new String[]{"error", "0", "0", "", apiError(error)});
+                    }
+                }
+                prefs.edit().putString("forks", forks.toString()).apply();
+            }
+
+            final String error = failure;
+            act.runOnUiThread(() -> {
+                busy = false;
+                busySince = 0;
+                CheckService.stop(act);
+                if (error != null) {
+                    lastError = error;
+                    setHint(error, Theme.danger);
+                } else {
+                    actionMsg = "";
+                    lastAt = System.currentTimeMillis();
+                    prefs.edit().putLong("lastAt", lastAt).apply();
+                    lastError = "";
+                    actionMsg = "更新于 "
+                            + new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date());
+                    setHint(actionMsg, Theme.textSecondary);
+                    finishNotify();
+                }
+                render();
+            });
+        }).start();
+    }
+
+    private void finishNotify() {
+        int updates = 0, failed = 0, total = 0;
+        for (Map.Entry<String, String[]> entry : results.entrySet()) {
+            String[] r = entry.getValue();
+            total++;
+            if (r == null || r.length == 0) {
+                failed++;
+                continue;
+            }
+            if ("ahead".equals(r[0])) updates++;
+            else if ("error".equals(r[0]) || "unknown".equals(r[0])) failed++;
+        }
+        ForkNotify.finish(act, total, updates, failed);
+    }
+
+    private int aheadCount() {
+        int count = 0;
+        for (String[] r : results.values()) {
+            if (r != null && r.length > 0 && "ahead".equals(r[0])) count++;
+        }
+        return count;
+    }
+
+    private List<JSONObject> selectedForks() {
+        List<JSONObject> out = new ArrayList<>();
+        if (forks == null) return out;
+        for (int i = 0; i < forks.length(); i++) {
+            JSONObject item = forks.optJSONObject(i);
+            if (item != null && selected.contains(item.optString("full_name"))) out.add(item);
+        }
+        return out;
+    }
+
+    private void confirmUpdate(final JSONObject repo, final String branch, final String full) {
+        Ui.confirm(act, "快进更新 " + full,
+                "会用上游最新提交快进你的 " + branch + " 分支。\n\n"
+                        + "这条只在「上游有新提交、你本地没改动」时出现，不会覆盖你的提交。\n"
+                        + "更新完可以直接点「打包」出包。",
+                () -> doUpdate(repo, branch, full));
+    }
+
+    private void doUpdate(final JSONObject repo, final String branch, final String full) {
+        busy = true;
+        busySince = System.currentTimeMillis();
+        busyRepo = full;
+        actionMsg = full + " 正在快进…";
+        CheckService.start(act, "Fork 快进", 1);
+        renderList();
+        new Thread(() -> {
+            String message;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("branch", branch);
+                String response = apiCall("POST", "/repos/" + full + "/merge-upstream",
+                        body.toString());
+                String type = pick(response, "\"merge_type\":\"");
+                message = type.length() > 0 ? "已更新（" + type + "）" : "已更新";
+                try {
+                    results.put(full, compare(repo));
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable error) {
+                message = "更新失败：" + apiError(error);
+            }
+            final String result = message;
+            act.runOnUiThread(() -> {
+                busy = false;
+                busySince = 0;
+                CheckService.stop(act);
+                busyRepo = "";
+                actionMsg = full + " " + result;
+                render();
+                toast(result);
+                ForkNotify.result(act, "快进完成", full + " " + result);
+            });
+        }).start();
+    }
+
+    private void updateAll() {
+        List<JSONObject> todo = new ArrayList<>();
+        for (JSONObject repo : selectedForks()) {
+            String[] r = results.get(repo.optString("full_name"));
+            if (r != null && "ahead".equals(r[0])) todo.add(repo);
+        }
+        if (todo.isEmpty()) {
+            toast("没有可快进的仓库");
+            return;
+        }
+        Ui.confirm(act, "一键快进 " + todo.size() + " 个仓库",
+                "只处理「落后上游、你本地没改动」的仓库，逐个快进。\n\n"
+                        + "已分叉、上游重写历史、双方都有改动的那几个不会动，需要你手动核实。",
+                () -> doUpdateAll(todo));
+    }
+
+    private void doUpdateAll(final List<JSONObject> list) {
+        busy = true;
+        busySince = System.currentTimeMillis();
+        actionMsg = "正在批量快进…";
+        CheckService.start(act, "Fork 快进", list.size());
+        renderList();
+        new Thread(() -> {
+            int ok = 0, fail = 0, done = 0;
+            for (JSONObject repo : list) {
+                done++;
+                final String full = repo.optString("full_name");
+                final int current = done;
+                act.runOnUiThread(() -> setHint("快进 " + current + "/" + list.size() + "：" + full,
+                        Theme.textSecondary));
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("branch", repo.optString("default_branch", "main"));
+                    apiCall("POST", "/repos/" + full + "/merge-upstream", body.toString());
+                    ok++;
+                } catch (Throwable error) {
+                    fail++;
+                }
+                try {
+                    results.put(full, compare(repo));
+                } catch (Throwable ignored) {
+                }
+            }
+            final int success = ok, failed = fail;
+            act.runOnUiThread(() -> {
+                busy = false;
+                busySince = 0;
+                CheckService.stop(act);
+                actionMsg = "快进完成：成功 " + success + (failed > 0 ? "，失败 " + failed : "");
+                render();
+                toast(actionMsg);
+                ForkNotify.result(act, "批量快进完成", actionMsg);
+            });
+        }).start();
+    }
+
+    private void doBuild(final JSONObject repo, String kindIn) {
+        final String full = repo.optString("full_name");
+        String name = repo.optString("name");
+        if (name.length() == 0 && full.indexOf('/') > 0) name = full.substring(full.indexOf('/') + 1);
+        final String target = name;
+        final String kind = kindIn;
+        busy = true;
+        busySince = System.currentTimeMillis();
+        busyRepo = full;
+        actionMsg = full + " 正在派发打包…";
+        renderList();
+        CheckService.start(act, "Fork 打包", 1);
+        new Thread(() -> {
+            String message;
+            try {
+                boolean android = "android".equals(kind);
+                if (kind == null || kind.length() == 0) {
+                    android = "android".equals(detectKind(full, repo.optString("default_branch", "main")));
+                }
+                JSONObject inputs = new JSONObject();
+                String workflow;
+                if (android) {
+                    workflow = "build-android.yml";
+                    inputs.put("repos", target);
+                } else {
+                    workflow = "release-forks.yml";
+                    inputs.put("only", target);
+                }
+                JSONObject body = new JSONObject();
+                body.put("ref", "main");
+                body.put("inputs", inputs);
+                apiCall("POST", "/repos/" + hub + "/actions/workflows/" + workflow + "/dispatches",
+                        body.toString());
+                message = "已派发" + (android ? " APK 构建" : " 打包发布")
+                        + "，流水线跑完在对应 fork 的 Release 里";
+                final String runUrl = waitRun(workflow);
+                if (runUrl.length() > 0) {
+                    act.runOnUiThread(() -> open(runUrl));
+                }
+            } catch (Throwable error) {
+                message = "派发失败：" + apiError(error);
+            }
+            final String result = message;
+            act.runOnUiThread(() -> {
+                busy = false;
+                busySince = 0;
+                CheckService.stop(act);
+                busyRepo = "";
+                actionMsg = full + " " + result;
+                render();
+                toast(result);
+            });
+        }).start();
+    }
+
+    /** 派发后找这次运行（最多等 90 秒），拿到就返回运行页地址。 */
+    private String waitRun(String workflow) {
+        for (int i = 0; i < 15; i++) {
+            try {
+                Thread.sleep(6000);
+            } catch (InterruptedException error) {
+                return "";
+            }
+            try {
+                String body = api("/repos/" + hub + "/actions/runs?per_page=5");
+                JSONArray runs = new JSONObject(body).optJSONArray("workflow_runs");
+                if (runs == null) continue;
+                for (int k = 0; k < runs.length(); k++) {
+                    JSONObject run = runs.optJSONObject(k);
+                    if (run == null) continue;
+                    if (run.optString("path", "").indexOf(workflow) < 0) continue;
+                    String url = run.optString("html_url", "");
+                    if (url.length() > 0) return url;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
+    }
+
+    // ------------------------------------------------------------ 菜单
+
+    private void showMenu() {
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+        main.addSheetRowText(body, R.drawable.ic_refresh, "刷新已选仓库",
+                selected.size() + " 个仓库，逐个对比上游", v -> {
+                    main.closeSheet();
+                    refreshAll();
+                });
+        main.addSheetRowText(body, R.drawable.ic_download, "一键快进 " + aheadCount() + " 个",
+                "只处理落后且本地没改动的仓库", v -> {
+                    main.closeSheet();
+                    updateAll();
+                });
+        main.addSheetRowText(body, R.drawable.ic_filter, "排序",
+                (tab == TAB_TARGETS
+                        ? new String[]{"按类型", "按名称", "按分支"}[sortTargets]
+                        : "内置顺序 · 按" + (sortRepos == 1 ? "类型" : "名称"))
+                        + (sortAsc ? " 正序" : " 倒序"), v -> {
+                    main.closeSheet();
+                    showSortSheet(tab == TAB_TARGETS);
+                });
+        main.addSheetRowText(body, R.drawable.ic_star, "GitHub Token",
+                token().isEmpty() ? "未填写 · 与「软件更新」共用" : "已填写 · 与「软件更新」共用",
+                v -> openToken());
+        main.addSheetRowText(body, R.drawable.ic_check, "权限体检",
+                "通知 / 超级岛 / token scope", v -> {
+                    main.closeSheet();
+                    showCheckup();
+                });
+        main.addSheetRowText(body, R.drawable.ic_swap, "Hub 仓库",
+                hub, v -> {
+                    main.closeSheet();
+                    editHub();
+                });
+        main.showSheetText("Fork 跟进", body, false, null);
+    }
+
+    /** Token 只有一份，输入界面就是「软件更新」里那个面板，这里只负责跳过去。 */
+    private void openToken() {
+        main.closeSheet();
+        main.showFetchSheet();
+    }
+
+    private View tokenCard() {
+        LinearLayout card = card();
+        card.addView(line("还没填 GitHub Token", 15, Theme.textPrimary, true));
+        TextView body = line("两个页面共用同一份 token：在「软件更新」的菜单 → GitHub Token 里填一次，"
+                + "这里刷新时直接用。", 12, Theme.textSecondary, false);
+        body.setLineSpacing(dp(3), 1f);
+        body.setPadding(0, dp(4), 0, dp(10));
+        card.addView(body);
+        card.addView(pill("去填写 Token", true, this::openToken));
+        return card;
+    }
+
+    /** 主界面把 token 存好之后回这里：重新拉一遍。 */
+    void onTokenChanged() {
+        autoTried = false;
+        results.clear();
+        render();
+        if (!token().isEmpty()) refreshAll();
+    }
+
+    private void editHub() {
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        TextView explain = line("派发打包和查运行状态都在这个仓库上，要能跑 workflow。",
+                12, Theme.textSecondary, false);
+        explain.setPadding(0, dp(2), 0, dp(10));
+        body.addView(explain);
+
+        final EditText field = new EditText(act);
+        field.setText(hub);
+        field.setSingleLine(true);
+        field.setTextSize(13f);
+        field.setTextColor(Theme.textPrimary);
+        field.setBackgroundResource(R.drawable.bg_box);
+        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        body.addView(field);
+
+        body.addView(main.choiceRow("保存", false, v -> {
+            String trimmed = field.getText().toString().trim();
+            if (trimmed.indexOf('/') <= 0) {
+                toast("要写成 owner/repo");
+                return;
+            }
+            hub = trimmed;
+            prefs.edit().putString("hub", hub).apply();
+            main.closeSheet();
+            render();
+        }));
+        main.showSheetText("Hub 仓库", body, false, null);
+    }
+
+    private void showCheckup() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("账号：").append(login.length() > 0 ? "@" + login : "还没读取，先刷新一次").append('\n');
+        sb.append("Token scope：").append(scopes.length() > 0 ? scopes
+                : "读不到（fine-grained token 没有这个头）").append('\n');
+        sb.append("剩余额度：").append(rateLeft >= 0 ? rateLeft + " 次/小时" : "未知").append('\n');
+        sb.append("Hub 仓库：").append(hub).append('\n');
+        sb.append("超级岛：").append(ForkNotify.capabilitySummary(act)).append('\n');
+        sb.append("通知权限：").append(notifyAllowed() ? "已授权" : "未授权，去系统设置里打开").append('\n');
+        sb.append('\n').append("快进要 repo + workflow 写权限；只有 public_repo 会 403。");
+
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView text = line(sb.toString(), 12.5f, Theme.textSecondary, false);
+        text.setLineSpacing(dp(4), 1f);
+        text.setBackgroundResource(R.drawable.bg_box);
+        text.setPadding(dp(14), dp(12), dp(14), dp(12));
+        body.addView(text);
+        main.showSheetText("权限体检", body, false, null);
+    }
+
+    private boolean notifyAllowed() {
+        try {
+            return android.os.Build.VERSION.SDK_INT < 33
+                    || act.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------ GitHub 调用
+
+    private String token() {
+        String value = TrackStore.token(act);
+        return value == null ? "" : value.trim();
+    }
+
+    private String api(String path) throws Exception {
+        return apiRaw(path, 0);
+    }
+
+    private String apiRaw(String path, int capBytes) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(20000);
+        connection.setRequestProperty("Authorization", "Bearer " + token());
+        connection.setRequestProperty("Accept", "application/vnd.github+json");
+        connection.setRequestProperty("User-Agent", "G-Update-Android");
+        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        int code = connection.getResponseCode();
+        readRate(connection);
+        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        String body = in == null ? "" : read(in, capBytes);
+        connection.disconnect();
+        if (code != 200) throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 90));
+        return body;
+    }
+
+    private String apiCall(String method, String path, String payload) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(25000);
+        connection.setRequestProperty("Authorization", "Bearer " + token());
+        connection.setRequestProperty("Accept", "application/vnd.github+json");
+        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setRequestProperty("User-Agent", "G-Update-Android");
+        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        connection.setDoOutput(true);
+        byte[] data = payload == null ? new byte[0] : payload.getBytes("UTF-8");
+        connection.setFixedLengthStreamingMode(data.length);
+        OutputStream out = connection.getOutputStream();
+        out.write(data);
+        out.close();
+        int code = connection.getResponseCode();
+        readRate(connection);
+        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        String body = in == null ? "" : read(in, 0);
+        connection.disconnect();
+        if (code != 200 && code != 201 && code != 202 && code != 204) {
+            throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 110)
+                    + (code == 403 ? "（scope 要 repo + workflow）" : ""));
+        }
+        return body;
+    }
+
+    private void readRate(HttpURLConnection connection) {
+        String remain = connection.getHeaderField("X-RateLimit-Remaining");
+        if (remain != null) {
+            try {
+                rateLeft = Integer.parseInt(remain.trim());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private String fetchScopes() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(API + "/user").openConnection();
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(15000);
+            connection.setRequestProperty("Authorization", "Bearer " + token());
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("User-Agent", "G-Update-Android");
+            int code = connection.getResponseCode();
+            String value = connection.getHeaderField("X-OAuth-Scopes");
+            if (code != 200 || value == null) return "";
+            return value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            try {
+                if (connection != null) connection.disconnect();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String apiMessage(String body) {
+        try {
+            return new JSONObject(body).optString("message", clip(body, 80));
+        } catch (Throwable error) {
+            return clip(body, 80);
+        }
+    }
+
+    private String apiError(Throwable error) {
+        String message = messageOf(error);
+        if (message.indexOf("401") >= 0) return "token 无效或已过期（401）";
+        if (message.indexOf("403") >= 0) {
+            String detail = message.substring(message.indexOf("403") + 3).trim();
+            String scope = scopes.length() > 0 ? "当前 scope：" + scopes : "fine-grained token 要 Contents: Read and write";
+            return "403 被拒" + (detail.length() > 0 ? "：" + clip(detail, 80) : "") + "（" + scope + "）";
+        }
+        if (message.indexOf("422") >= 0) {
+            return "422 冲突：" + clip(message.substring(message.indexOf("422") + 3).trim(), 80);
+        }
+        if (message.indexOf("404") >= 0) return "404：仓库或分支不存在";
+        return message.length() > 0 ? message : error.getClass().getSimpleName();
+    }
+
+    /** 看仓库根目录判断类型：module.prop→面具模块，custom_components→HA，Gradle+app→APK，其余→其他。 */
+    private String detectKind(String full, String branch) {
+        try {
+            String body = api("/repos/" + full + "/contents/?ref=" + branch);
+            Set<String> names = new HashSet<>();
+            JSONArray array = new JSONArray(body);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item != null) names.add(item.optString("name"));
+            }
+            if (names.contains("module.prop")) return "module";
+            if (names.contains("custom_components")) return "ha-integration";
+            boolean gradle = names.contains("settings.gradle") || names.contains("settings.gradle.kts")
+                    || names.contains("gradlew") || names.contains("build.gradle")
+                    || names.contains("build.gradle.kts");
+            if (gradle && names.contains("app")) return "android";
+            return "other";
+        } catch (Throwable error) {
+            return "";
+        }
+    }
+
+    private String[] compare(JSONObject repo) throws Exception {
+        String full = repo.optString("full_name");
+        String branch = repo.optString("default_branch", "main");
+
+        String[] upstream = resolveUpstream(repo);
+        if (upstream == null) {
+            return new String[]{"unknown", "0", "0", "https://github.com/" + full,
+                    "拿不到上游仓库（可能已删除或转私有）"};
+        }
+        String basehead = branch + "..." + owner(upstream[0]) + ":" + upstream[1];
+        String url = "https://github.com/" + full + "/compare/" + basehead;
+        String body = null;
+        String firstError = null;
+        try {
+            body = apiRaw("/repos/" + full + "/compare/" + basehead, 262144);
+        } catch (Throwable error) {
+            firstError = apiError(error);
+        }
+        if (body == null) {
+            String alternative = branch + "..." + owner(upstream[0]) + ":" + branch;
+            if (!alternative.equals(basehead)) {
+                try {
+                    body = apiRaw("/repos/" + full + "/compare/" + alternative, 262144);
+                    url = "https://github.com/" + full + "/compare/" + alternative;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (body == null) {
+            return new String[]{"error", "0", "0", url,
+                    firstError == null ? "对比失败" : firstError};
+        }
+        String status = pick(body, "\"status\":\"");
+        if (status.length() == 0) return new String[]{"error", "0", "0", url, "返回内容看不懂"};
+        int ahead = pickInt(body, "\"ahead_by\":");
+        int behind = pickInt(body, "\"behind_by\":");
+        return new String[]{status, String.valueOf(ahead), String.valueOf(behind), url, ""};
+    }
+
+    private String[] resolveUpstream(JSONObject repo) {
+        JSONObject parent = repo.optJSONObject("parent");
+        if (parent == null) parent = repo.optJSONObject("source");
+        if (parent != null && parent.optString("full_name").length() > 0) {
+            return new String[]{parent.optString("full_name"),
+                    parent.optString("default_branch", "main")};
+        }
+        try {
+            JSONObject one = new JSONObject(api("/repos/" + repo.optString("full_name")));
+            JSONObject found = one.optJSONObject("parent");
+            if (found == null) found = one.optJSONObject("source");
+            if (found != null && found.optString("full_name").length() > 0) {
+                try {
+                    repo.put("parent", found);
+                } catch (Throwable ignored) {
+                }
+                return new String[]{found.optString("full_name"),
+                        found.optString("default_branch", "main")};
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------ 缓存
+
+    private void loadCache() {
+        try {
+            String raw = prefs.getString("forks", "");
+            if (raw != null && raw.length() > 0) forks = new JSONArray(raw);
+        } catch (Throwable ignored) {
+        }
+        try {
+            String raw = prefs.getString("kinds", "");
+            if (raw != null && raw.length() > 0) {
+                JSONObject object = new JSONObject(raw);
+                java.util.Iterator<String> keys = object.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    kinds.put(key, object.optString(key));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        Set<String> saved = prefs.getStringSet("selected", null);
+        if (saved != null) selected.addAll(saved);
+        if (forks != null && !prefs.getBoolean("selectedReady", false)) {
+            for (int i = 0; i < forks.length(); i++) {
+                JSONObject item = forks.optJSONObject(i);
+                if (item != null) selected.add(item.optString("full_name"));
+            }
+        }
+    }
+
+    private void saveSelection() {
+        prefs.edit().putStringSet("selected", new HashSet<>(selected))
+                .putBoolean("selectedReady", true).apply();
+    }
+
+    private void saveKinds() {
+        try {
+            JSONObject object = new JSONObject();
+            for (Map.Entry<String, String> entry : kinds.entrySet()) {
+                object.put(entry.getKey(), entry.getValue());
+            }
+            prefs.edit().putString("kinds", object.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ 排序
+
+    /**
+     * 排序：状态永远是第一层（可更新 → 待核实 → 失败 → 已最新 → 未比对），
+     * 「名称 / 项目类型」只在同一组里起作用，正序倒序也只作用于组内。
+     */
+    private List<JSONObject> sortedForks() {
+        List<JSONObject> out = new ArrayList<>();
+        if (forks == null) return out;
+        for (int i = 0; i < forks.length(); i++) {
+            JSONObject item = forks.optJSONObject(i);
+            if (item != null) out.add(item);
+        }
+        Collections.sort(out, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                int rankA = repoRank(a);
+                int rankB = repoRank(b);
+                if (rankA != rankB) return rankA - rankB;
+                int result;
+                if (sortRepos == 1) {
+                    result = kindLabel(kinds.get(a.optString("full_name")))
+                            .compareTo(kindLabel(kinds.get(b.optString("full_name"))));
+                } else {
+                    result = a.optString("full_name").compareToIgnoreCase(b.optString("full_name"));
+                }
+                if (result == 0) {
+                    result = a.optString("full_name").compareToIgnoreCase(b.optString("full_name"));
+                }
+                return sortAsc ? result : -result;
+            }
+        });
+        return out;
+    }
+
+    /**
+     * 内置的底层顺序，数字越小越靠前：
+     * 0 可更新（落后、本地没改动，能直接快进）
+     * 1 已分叉（双方都有提交）
+     * 2 上游重写了历史（落后 0 提交但要手动处理）
+     * 3 待核实（上游没解析出来）
+     * 4 失败（API / 对比报错）
+     * 5 领先上游（上游没有新提交，只是自己走得远）
+     * 6 已最新
+     * 7 未比对
+     */
+    private int repoRank(JSONObject repo) {
+        String[] r = results.get(repo.optString("full_name"));
+        if (r != null && r.length > 0) {
+            if ("ahead".equals(r[0])) return 0;
+            if ("diverged".equals(r[0])) return 1;
+            if ("upstream_rewritten".equals(r[0])) return 2;
+            if ("unknown".equals(r[0])) return 3;
+            if ("error".equals(r[0])) return 4;
+            if ("behind".equals(r[0])) return 5;
+            if ("identical".equals(r[0])) return 6;
+        }
+        return 7;
+    }
+
+    // ------------------------------------------------------------ 小工具
+
+    private String shortName(String full) {
+        int index = full.indexOf('/');
+        return index >= 0 ? full.substring(index + 1) : full;
+    }
+
+    private static String owner(String full) {
+        int index = full.indexOf('/');
+        return index > 0 ? full.substring(0, index) : full;
+    }
+
+    private static String kindLabel(String kind) {
+        String value = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+        if (value.equals("android") || value.equals("apk") || value.equals("app")) return "APK 软件";
+        if (value.equals("ha") || value.equals("ha-integration") || value.equals("hacs")
+                || value.equals("integration")) return "HA 集成";
+        if (value.equals("module") || value.equals("magisk") || value.equals("magisk-module")) return "面具模块";
+        return "其他";
+    }
+
+    private int kindColor(String kind) {
+        String value = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+        if (value.equals("android") || value.equals("apk") || value.equals("app")) return Theme.accent;
+        if (value.equals("ha") || value.equals("ha-integration") || value.equals("hacs")
+                || value.equals("integration")) return Theme.good;
+        if (value.equals("module") || value.equals("magisk") || value.equals("magisk-module")) return 0xFF8B5CF6;
+        return Theme.textSecondary;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_card);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(10);
+        card.setLayoutParams(params);
+        return card;
+    }
+
+    private TextView pill(String text, boolean primary, final Runnable click) {
+        TextView view = new TextView(act);
+        view.setText(text);
+        view.setTextSize(12.5f);
+        view.setGravity(Gravity.CENTER);
+        view.setTextColor(primary ? 0xFFFFFFFF : Theme.textPrimary);
+        view.setBackground(round(primary ? Theme.accent : Theme.soft, 10,
+                primary ? 0 : Theme.stroke));
+        view.setPadding(dp(14), dp(8), dp(14), dp(8));
+        view.setOnClickListener(v -> click.run());
+        return view;
+    }
+
+    private TextView chip(String text, boolean on, final Runnable click) {
+        TextView view = new TextView(act);
+        view.setText(text);
+        view.setTextSize(12f);
+        view.setGravity(Gravity.CENTER);
+        view.setTextColor(on ? Theme.textPrimary : Theme.textSecondary);
+        view.setBackground(round(on ? Theme.card : Theme.soft, 10, on ? Theme.stroke : 0));
+        view.setPadding(dp(11), dp(7), dp(11), dp(7));
+        view.setOnClickListener(v -> click.run());
+        return view;
+    }
+
+    private TextView line(String text, float size, int color, boolean bold) {
+        TextView view = new TextView(act);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLineSpacing(dp(2), 1f);
+        return view;
+    }
+
+    private GradientDrawable round(int fill, float radiusDp, int strokeColor) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) drawable.setStroke(1, strokeColor);
+        return drawable;
+    }
+
+    private int dp(float value) {
+        return (int) (value * act.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void toast(String message) {
+        try {
+            Toast.makeText(act, message, Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void open(String url) {
+        try {
+            act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable error) {
+            toast("打不开链接：" + messageOf(error));
+        }
+    }
+
+    private static String messageOf(Throwable error) {
+        String message = error == null ? "" : error.getMessage();
+        if (message == null) return error == null ? "" : error.getClass().getSimpleName();
+        return message;
+    }
+
+    private static String clip(String text, int max) {
+        if (text == null) return "";
+        String flat = text.replace('\n', ' ').trim();
+        return flat.length() <= max ? flat : flat.substring(0, max) + "…";
+    }
+
+    private static String pick(String source, String key) {
+        int index = source.indexOf(key);
+        if (index < 0) return "";
+        int start = index + key.length();
+        int end = source.indexOf('"', start);
+        return end > start ? source.substring(start, end) : "";
+    }
+
+    private static int pickInt(String source, String key) {
+        int index = source.indexOf(key);
+        if (index < 0) return 0;
+        int start = index + key.length();
+        int end = start;
+        while (end < source.length()
+                && (Character.isDigit(source.charAt(end)) || source.charAt(end) == '-')) end++;
+        try {
+            return Integer.parseInt(source.substring(start, end));
+        } catch (Throwable error) {
+            return 0;
+        }
+    }
+
+    private static String read(InputStream in, int cap) throws Exception {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int read;
+        int total = 0;
+        while ((read = in.read(chunk)) > 0) {
+            buffer.write(chunk, 0, read);
+            total += read;
+            if (cap > 0 && total >= cap) break;
+        }
+        in.close();
+        return new String(buffer.toByteArray(), "UTF-8");
+    }
+
+    /** 清单文件走镜像，本地直连 raw.githubusercontent.com 会超时。 */
+    private static String fetch(String url, int connectMs, int readMs) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(connectMs);
+        connection.setReadTimeout(readMs);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "G-Update-Android");
+        connection.setRequestProperty("Cache-Control", "no-cache");
+        int code = connection.getResponseCode();
+        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        String body = in == null ? "" : read(in, 0);
+        connection.disconnect();
+        if (code != 200) throw new Exception("HTTP " + code);
+        return body;
+    }
+}
