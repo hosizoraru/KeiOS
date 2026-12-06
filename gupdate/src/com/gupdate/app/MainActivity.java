@@ -348,11 +348,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         FrameLayout.LayoutParams baseParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        baseParams.bottomMargin = dp(74);
+        baseParams.bottomMargin = dp(78);
         base.setLayoutParams(baseParams);
         FrameLayout.LayoutParams forkParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        forkParams.bottomMargin = dp(74);
+        forkParams.bottomMargin = dp(78);
         forkRoot.setLayoutParams(forkParams);
 
         decor.addView(host, new FrameLayout.LayoutParams(
@@ -369,12 +369,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         capsule.setOrientation(LinearLayout.HORIZONTAL);
         capsule.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable shell = new GradientDrawable();
-        // 只留底色不描边：浅色主题下卡片色本来就接近白，再加一圈描边会叠出一条亮边，
-        // 看着像底栏外面还套了个白框。
-        shell.setColor(withAlpha(Theme.card, 0xE6));
+        // 半透明的卡面色：不做到实白，让页面那层蓝晕透上来一点，胶囊才像「浮」在页面上
+        // 而不是在底部贴了一块白板。
+        shell.setColor(withAlpha(Theme.card, 0x99));
         shell.setCornerRadius(dp(28));
+        // 靠一圈极淡的描边把边界交代清楚，取代原来那道很重的阴影。
+        shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x66));
         capsule.setBackground(shell);
-        capsule.setElevation(dp(6));
+        capsule.setElevation(dp(2));
         capsule.setClipToOutline(false);
         // 内边距给选中胶囊留出呼吸位，选中块的四角不会顶到外壳。
         capsule.setPadding(dp(5), dp(5), dp(5), dp(5));
