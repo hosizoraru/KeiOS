@@ -60,6 +60,7 @@
     <string name="copied">已复制</string>
     <string name="no_assets">这个 Release 没有附带文件</string>
     <string name="menu">菜单</string>
+    <string name="refresh">刷新</string>
     <string name="clear">清空</string>
     <string name="export_title">导出</string>
     <string name="import_title">导入 / 恢复</string>

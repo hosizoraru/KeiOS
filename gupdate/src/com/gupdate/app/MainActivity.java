@@ -211,15 +211,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         allItems.addAll(TrackStore.load(this));
 
-        findViewById(R.id.btnExport).setOnClickListener(v -> showExportSheet());
-        findViewById(R.id.btnExport).setOnLongClickListener(v -> {
-            try {
-                shareExport(buildExportJson());
-            } catch (Exception error) {
-                toast(getString(R.string.export_failed, messageOf(error)));
-            }
-            return true;
-        });
+        // 右上角统一成「刷新 + 更多」：两个页面同一个位置、同一个图标，点下去刷当前这一页。
+        findViewById(R.id.btnRefresh).setOnClickListener(v -> onHeaderRefresh());
         findViewById(R.id.btnMenu).setOnClickListener(v -> showMenu());
         findViewById(R.id.btnSearchClose).setOnClickListener(v -> searchInput.setText(""));
         findViewById(R.id.btnEmptyAction).setOnClickListener(v -> pickFile());
@@ -1702,6 +1695,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     // ------------------------------------------------------------ menu sheet
+
+    /** 顶栏刷新：在「Fork 跟进」页就刷 Fork，在「软件更新」页就重新检测一遍。 */
+    private void onHeaderRefresh() {
+        if (forkMode && forkPane != null) {
+            forkPane.refreshNow();
+            return;
+        }
+        if (checking) {
+            toast("正在检测，等这次跑完");
+            return;
+        }
+        startCheck(allItems, false);
+    }
 
     private void showMenu() {
         LinearLayout body = new LinearLayout(this);

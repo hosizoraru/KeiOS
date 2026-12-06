@@ -13,11 +13,13 @@ import android.text.SpannableString;
 import android.text.style.StyleSpan;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -72,11 +74,17 @@ final class ForkPane {
     private final Activity act;
     private final MainActivity main;
     private final SharedPreferences prefs;
+    private final FrameLayout outer;
     private final LinearLayout root;
     private final LinearLayout toolbar;
     private final LinearLayout summaryHost;
     private final LinearLayout content;
     private final TextView hintView;
+    private final TextView pullHint;
+    private ScrollView scrollView;
+    private TextView fab;
+    private boolean pulling;
+    private float pullStartY;
     private final TextView[] tabCells = new TextView[3];
 
     private String hub;
@@ -121,12 +129,21 @@ final class ForkPane {
         if (this.sortRepos > 1) this.sortRepos = 1;
         loadCache();
 
+        outer = new FrameLayout(activity);
         root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.surface);
         root.setPadding(dp(14), dp(12), dp(14), 0);
 
         root.addView(header());
+
+        // 下拉刷新的提示条：平时不占位置，手指往下拉时才出现。
+        pullHint = line("", 12, Theme.textSecondary, false);
+        pullHint.setGravity(Gravity.CENTER);
+        pullHint.setText(act.getString(R.string.pull_hint));
+        pullHint.setVisibility(View.GONE);
+        pullHint.setPadding(0, dp(4), 0, dp(4));
+        root.addView(pullHint);
 
         hintView = line("", 12, Theme.textSecondary, false);
         hintView.setPadding(0, dp(6), 0, 0);
@@ -144,23 +161,89 @@ final class ForkPane {
         toolbar.setPadding(0, dp(8), 0, 0);
         root.addView(toolbar);
 
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setPadding(0, dp(8), 0, dp(14));
+        scrollView = new ScrollView(activity);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        // 底部多留一段：右下角那个一键更新按钮浮在上面，最后一排要能滚出来。
+        scrollView.setPadding(0, dp(8), 0, dp(96));
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(content, new ScrollView.LayoutParams(
+        scrollView.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        root.addView(scrollView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Edge.fit(root);
+
+        outer.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 右下角独立的一键更新：和菜单里那条同一个动作，但不用翻菜单。
+        fab = pill("一键更新", true, this::updateAll);
+        fab.setTextSize(13f);
+        fab.setPadding(dp(18), dp(11), dp(18), dp(11));
+        fab.setElevation(dp(6));
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        fabParams.setMargins(0, 0, dp(16), dp(68));
+        outer.addView(fab, fabParams);
+
+        installPullToRefresh();
         render();
     }
 
     View view() {
-        return root;
+        return outer;
+    }
+
+    /** 供顶栏统一的刷新按钮调用。 */
+    void refreshNow() {
+        refreshAll();
+    }
+
+    /**
+     * 下拉刷新：和「软件更新」页同一套手感——只在列表已经在顶端时才接管，往下拉 62dp 松手触发。
+     */
+    private void installPullToRefresh() {
+        final int threshold = dp(62);
+        scrollView.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pulling = !busy && scrollView.getScrollY() == 0;
+                    pullStartY = event.getY();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!pulling) break;
+                    float delta = event.getY() - pullStartY;
+                    if (delta <= 0) {
+                        scrollView.setTranslationY(0f);
+                        pullHint.setVisibility(View.GONE);
+                        break;
+                    }
+                    float shift = Math.min(delta * 0.42f, dp(110));
+                    scrollView.setTranslationY(shift);
+                    pullHint.setVisibility(View.VISIBLE);
+                    pullHint.setText(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!pulling) break;
+                    boolean trigger = scrollView.getTranslationY() >= threshold;
+                    scrollView.animate().translationY(0f).setDuration(160).start();
+                    pulling = false;
+                    if (trigger) {
+                        pullHint.setText(R.string.pull_loading);
+                        refreshAll();
+                    } else {
+                        pullHint.setVisibility(View.GONE);
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
     }
 
     /**
@@ -265,6 +348,11 @@ final class ForkPane {
     }
 
     private void render() {
+        if (pullHint != null && !pulling) pullHint.setVisibility(View.GONE);
+        if (fab != null) {
+            int ahead = aheadCount();
+            fab.setText(ahead > 0 ? "一键更新 " + ahead : "一键更新");
+        }
         summaryHost.removeAllViews();
         summaryHost.addView(summaryCard(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1218,6 +1306,10 @@ final class ForkPane {
     }
 
     private void updateAll() {
+        if (busy) {
+            toast("正在跑，等这次跑完");
+            return;
+        }
         List<JSONObject> todo = new ArrayList<>();
         for (JSONObject repo : selectedForks()) {
             String[] r = results.get(repo.optString("full_name"));

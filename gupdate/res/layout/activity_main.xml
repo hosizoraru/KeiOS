@@ -25,13 +25,13 @@
             android:textStyle="bold" />
 
         <ImageView
-            android:id="@+id/btnExport"
+            android:id="@+id/btnRefresh"
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="@drawable/bg_float"
-            android:contentDescription="@string/export_title"
+            android:contentDescription="@string/refresh"
             android:padding="9dp"
-            android:src="@drawable/ic_share"
+            android:src="@drawable/ic_refresh"
             android:tint="?attr/kIconTint" />
 
         <ImageView
