@@ -1,3 +1,14 @@
+## 1.13.6
+
+清单页与打包按钮改走自己的 G-Update 仓库，不再依赖 fork-hub。
+
+- 清单镜像地址 5 处全部指向 `shinnaluo/G-Update`（`main` 分支），默认仓库也从 `shinnaluo/fork-hub` 换成 `shinnaluo/G-Update`；清单页说明改为「都写在 G-Update 仓库 main 分支的 release-targets.json 里。手机端只读。」
+- 打包链随仓库搬家：`release-forks.yml` 只留手动派发（去掉每日/每周定时与 `AUTO_RELEASE` 开关），`build-android.yml` 收 `repos` 参数；两个工作流都从 G-Update 的 `main` 取 `release-targets.json` 与 `release_builder.py`。
+- 放弃每日自动检查/同步：`check-forks`、`apply-forks`、`sync_targets.py` 与状态 Issue 那套不再使用，旧仓库删除后彻底停掉。
+- 米家模拟模块 release 的签名口令走 `MIJIA_SIM_KS_PASS` secret，值不入库。
+
+App 侧只换地址不改逻辑：看清单、查状态、快进、按按钮的用法和以前一样。签名证书未变，可直接覆盖安装。
+
 ## 1.12.13
 
 添加项目搬进 StarList，输入框不再被键盘盖住，StarList 的链接自动修正。
