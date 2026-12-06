@@ -156,6 +156,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private ForkPane forkPane;
     private View forkRoot;
     private LinearLayout bottomBar;
+    private final LinearLayout[] bottomCells = new LinearLayout[2];
+    private final ImageView[] bottomIcons = new ImageView[2];
+    private final TextView[] bottomLabels = new TextView[2];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -294,8 +297,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * 底栏：把「软件更新」和「Fork 跟进」放进同一个窗口，按钮切页。
      *
      * 做法是把原来的根视图从 content 里搬进一个 FrameLayout，与 Fork 页并列，
-     * 底栏压在两者下方；两页各留 54dp 底部空白，切换只换可见性，不重建任何一页，
+     * 底栏压在两者下方；两页各留 74dp 底部空白，切换只换可见性，不重建任何一页，
      * 所以软件更新页的滚动位置、选中态在来回切时都不会丢。
+     *
+     * 视觉上不再是通栏底栏 + 一条硬分隔线：改成一块浮起来的胶囊，左右各留 14dp，
+     * 底部再抬 10dp 避让手势条，选中格自己带一枚圆角胶囊。
      */
     private void installBottomBar() {
         ViewGroup decor = findViewById(android.R.id.content);
@@ -317,9 +323,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         host.addView(forkRoot, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 底栏本体透明，真正的视觉是里面那枚胶囊，页面滚动时不会撞上一条硬边。
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackgroundColor(Theme.surface);
+        bottomBar.setBackgroundColor(Color.TRANSPARENT);
+        bottomBar.setPadding(dp(14), 0, dp(14), dp(10));
         host.addView(bottomBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM));
@@ -331,17 +339,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         : insets.getSystemWindowInsetBottom();
             } catch (Throwable ignored) {
             }
-            view.setPadding(0, 0, 0, nav);
+            view.setPadding(dp(14), 0, dp(14), nav + dp(10));
             return insets;
         });
 
         FrameLayout.LayoutParams baseParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        baseParams.bottomMargin = dp(54);
+        baseParams.bottomMargin = dp(74);
         base.setLayoutParams(baseParams);
         FrameLayout.LayoutParams forkParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        forkParams.bottomMargin = dp(54);
+        forkParams.bottomMargin = dp(74);
         forkRoot.setLayoutParams(forkParams);
 
         decor.addView(host, new FrameLayout.LayoutParams(
@@ -349,74 +357,98 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         rebuildBottomBar();
     }
 
+    /** 胶囊外壳 + 两格，只在构建时做一次；切页只改状态，不重建视图。 */
     private void rebuildBottomBar() {
         if (bottomBar == null) return;
         bottomBar.removeAllViews();
-        View divider = new View(this);
-        divider.setBackgroundColor(Theme.stroke);
-        bottomBar.addView(divider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2)));
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(6), dp(3), dp(6), dp(3));
-        LinearLayout.LayoutParams updateParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        updateParams.leftMargin = dp(4);
-        updateParams.rightMargin = dp(4);
-        row.addView(bottomCell(R.drawable.ic_refresh, "软件更新", !forkMode,
-                () -> setForkMode(false)), updateParams);
-        LinearLayout.LayoutParams forkParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        forkParams.leftMargin = dp(4);
-        forkParams.rightMargin = dp(4);
-        row.addView(bottomCell(R.drawable.ic_swap, "Fork 跟进", forkMode,
-                () -> setForkMode(true)), forkParams);
-        bottomBar.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-    }
+        LinearLayout capsule = new LinearLayout(this);
+        capsule.setOrientation(LinearLayout.HORIZONTAL);
+        capsule.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable shell = new GradientDrawable();
+        shell.setColor(withAlpha(Theme.card, 0xF2));
+        shell.setCornerRadius(dp(29));
+        // 半透明描边把胶囊从背景里「托」出来，比纯色块柔和。
+        shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x99));
+        capsule.setBackground(shell);
+        capsule.setElevation(dp(8));
+        capsule.setClipToOutline(false);
+        // 内边距给选中胶囊留出呼吸位，选中块的四角不会顶到外壳。
+        capsule.setPadding(dp(5), dp(5), dp(5), dp(5));
 
-    private View bottomCell(int icon, String label, boolean active, final Runnable click) {
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER);
-        cell.setClickable(true);
-        LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        cellParams.leftMargin = dp(4);
-        cellParams.rightMargin = dp(4);
-        cell.setLayoutParams(cellParams);
-        if (active) {
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(Theme.soft);
-            background.setCornerRadius(dp(14));
-            cell.setBackground(background);
+        String[] labels = {"软件更新", "Fork 跟进"};
+        int[] icons = {R.drawable.ic_refresh, R.drawable.ic_swap};
+        for (int i = 0; i < 2; i++) {
+            final boolean fork = i == 1;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setClickable(true);
+
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(icons[i]);
+            cell.addView(icon, new LinearLayout.LayoutParams(dp(21), dp(21)));
+
+            TextView text = new TextView(this);
+            text.setText(labels[i]);
+            text.setTextSize(11f);
+            text.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            textParams.topMargin = dp(2);
+            cell.addView(text, textParams);
+
+            cell.setOnClickListener(v -> setForkMode(fork));
+            LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            cellParams.leftMargin = dp(3);
+            cellParams.rightMargin = dp(3);
+            capsule.addView(cell, cellParams);
+
+            bottomCells[i] = cell;
+            bottomIcons[i] = icon;
+            bottomLabels[i] = text;
         }
 
-        ImageView image = new ImageView(this);
-        image.setImageResource(icon);
-        image.setColorFilter(active ? Theme.accent : Theme.textSecondary);
-        cell.addView(image, new LinearLayout.LayoutParams(dp(21), dp(21)));
+        bottomBar.addView(capsule, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+        paintBottomBar();
+    }
 
-        TextView text = new TextView(this);
-        text.setText(label);
-        text.setTextSize(11f);
-        text.setTextColor(active ? Theme.accent : Theme.textSecondary);
-        text.getPaint().setFakeBoldText(active);
-        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        textParams.topMargin = dp(2);
-        cell.addView(text, textParams);
+    /** 只刷新两格的选中态：底、图标、文字、字重。 */
+    private void paintBottomBar() {
+        for (int i = 0; i < 2; i++) {
+            LinearLayout cell = bottomCells[i];
+            if (cell == null) continue;
+            boolean active = (i == 1) == forkMode;
+            GradientDrawable background = new GradientDrawable();
+            background.setCornerRadius(dp(24));
+            background.setColor(active ? withAlpha(Theme.soft, 0xFF) : Color.TRANSPARENT);
+            if (active) {
+                background.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x80));
+            }
+            cell.setBackground(background);
+            if (bottomIcons[i] != null) {
+                bottomIcons[i].setColorFilter(active ? Theme.accent : Theme.textSecondary);
+            }
+            TextView label = bottomLabels[i];
+            if (label != null) {
+                label.setTextColor(active ? Theme.accent : Theme.textSecondary);
+                label.getPaint().setFakeBoldText(active);
+                label.invalidate();
+            }
+        }
+    }
 
-        cell.setOnClickListener(v -> click.run());
-        return cell;
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
     private void setForkMode(boolean on) {
         forkMode = on;
         if (screen != null) screen.setVisibility(on ? View.GONE : View.VISIBLE);
         if (forkRoot != null) forkRoot.setVisibility(on ? View.VISIBLE : View.GONE);
-        rebuildBottomBar();
+        paintBottomBar();
         if (on) {
             if (searchInput != null) {
                 searchInput.clearFocus();

@@ -4,7 +4,7 @@
 
 从 KeiOS 的 GitHub 版本追踪模块独立重写，去掉系统工具、BA 内容页、Droid 源管理，保留追踪列表、StarList、检查与通知。零第三方依赖、不用 Gradle，自建 aapt2 / javac / d8 / apksigner 构建链，APK 约 184 KB。
 
-- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.13.8
+- 包名 `com.gupdate.app`，minSdk 26 / targetSdk 35，当前 1.13.9
 - 与 KeiOS 导出文件双向互通：`keios-github-tracks-yyMMdd-HHmm.json`
 
 ## 功能

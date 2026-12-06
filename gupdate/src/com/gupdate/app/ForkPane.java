@@ -186,7 +186,8 @@ final class ForkPane {
         FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
-        fabParams.setMargins(0, 0, dp(16), dp(68));
+        // 底栏改成了浮起来的胶囊，按钮只抬到胶囊上方一点就行，不再按旧通栏高度留空。
+        fabParams.setMargins(0, 0, dp(16), dp(10));
         outer.addView(fab, fabParams);
 
         installPullToRefresh();
