@@ -16,6 +16,8 @@ final class Settings {
     boolean preciseVersion = false;
     boolean scanSystem = false;
     boolean deepProfile = false;
+    /** 冷启动（每次打开 App）是否自动跑一遍检测；关掉之后只在手动点刷新时检测。 */
+    boolean autoCheckOnLaunch = true;
 
     /** "api" or "atom". */
     /** off / 1h / 3h / 6h / 12h / 24h */
@@ -62,6 +64,7 @@ final class Settings {
         try {
             JSONObject o = new JSONObject(raw);
             settings.prereleaseAll = o.optBoolean("prereleaseAll", true);
+            settings.autoCheckOnLaunch = o.optBoolean("autoCheckOnLaunch", true);
             settings.prereleaseSub = o.optBoolean("prereleaseSub", true);
             settings.aggressiveFilter = o.optBoolean("aggressiveFilter", true);
             settings.preciseVersion = o.optBoolean("preciseVersion", false);
@@ -93,6 +96,7 @@ final class Settings {
         try {
             JSONObject o = new JSONObject();
             o.put("prereleaseAll", prereleaseAll);
+            o.put("autoCheckOnLaunch", autoCheckOnLaunch);
             o.put("prereleaseSub", prereleaseSub);
             o.put("aggressiveFilter", aggressiveFilter);
             o.put("preciseVersion", preciseVersion);

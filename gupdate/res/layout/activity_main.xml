@@ -99,48 +99,51 @@
                 android:layout_height="1dp"
                 android:layout_weight="1" />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvCheckedAt"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="9dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="3dp"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
                 android:text="@string/never_checked"
                 android:textColor="?attr/kAccent"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvState"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="30dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="9dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="3dp"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
                 android:text="@string/state_idle"
                 android:textColor="?attr/kTextSecondary"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvCancel"
-                android:minHeight="30dp"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="30dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="9dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="3dp"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
                 android:text="@string/cancel"
                 android:textColor="?attr/kDanger"
                 android:textSize="11sp"
-                android:visibility="gone" />
+                android:visibility="gone"
+                />
 
        </LinearLayout>
 
@@ -150,60 +153,77 @@
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvTotal"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
+                android:gravity="center"
+                android:paddingStart="3dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="7dp"
+                android:singleLine="true"
                 android:text="0"
                 android:textColor="?attr/kAccent"
-                android:textSize="12.5sp" />
+                android:textSize="11sp" />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvStable"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
+                android:gravity="center"
+                android:paddingStart="3dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="7dp"
+                android:singleLine="true"
                 android:text="@string/stat_stable"
                 android:textColor="?attr/kGood"
-                android:textSize="12.5sp" />
+                android:textSize="11sp" />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvPre"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
+                android:gravity="center"
+                android:paddingStart="3dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="7dp"
+                android:singleLine="true"
                 android:text="@string/stat_pre"
                 android:textColor="?attr/kAccent"
-                android:textSize="12.5sp" />
+                android:textSize="11sp" />
 
-            <TextView
+                        <TextView
                 android:id="@+id/tvFailed"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
                 android:background="@drawable/bg_chip"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
+                android:gravity="center"
+                android:paddingStart="3dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="7dp"
+                android:singleLine="true"
                 android:text="@string/stat_failed"
                 android:textColor="?attr/kDanger"
-                android:textSize="12.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout

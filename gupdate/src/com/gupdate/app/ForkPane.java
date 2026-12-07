@@ -119,6 +119,8 @@ final class ForkPane {
 
     /** Set once the page is gone for good; every worker → UI hop checks it before touching views. */
     private volatile boolean destroyed;
+    /** 用户按了「取消」：正在跑的对比在下一个仓库之前停下，结果按已完成的部分保留。 */
+    private volatile boolean cancelRequested;
     /** Bumped by each new run and by the watchdog, so a superseded run cannot write its result. */
     private int runGen;
 
@@ -684,18 +686,28 @@ final class ForkPane {
         top.addView(tag, tagParams);
 
         top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
-        String account = accountText();
-        if (account.length() > 0) {
-            top.addView(softPill(account));
+        // 跑的时候只留「刷新中… + 取消」：这一行左边还有「仓库同步 API」，
+        // 四枚胶囊挤在 360dp 上会换行；跑完再恢复成「@账号 + 时间 + 状态」。
+        if (busy) {
+            top.addView(chip(act.getString(R.string.checking), Theme.accent, R.drawable.bg_tag));
+            LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cancelParams.leftMargin = dp(6);
+            top.addView(cancelChip(), cancelParams);
+        } else {
+            String account = accountText();
+            if (account.length() > 0) {
+                top.addView(softPill(account));
+            }
+            LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (account.length() > 0) timeParams.leftMargin = dp(6);
+            top.addView(softPill(agoText()), timeParams);
+            LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stateParams.leftMargin = dp(6);
+            top.addView(statusPill(), stateParams);
         }
-        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (account.length() > 0) timeParams.leftMargin = dp(6);
-        top.addView(softPill(agoText()), timeParams);
-        LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stateParams.leftMargin = dp(6);
-        top.addView(statusPill(), stateParams);
         card.addView(top);
 
         LinearLayout stats = new LinearLayout(act);
@@ -786,7 +798,7 @@ final class ForkPane {
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView view = new TextView(act);
         view.setText(text, TextView.BufferType.SPANNABLE);
-        view.setTextSize(11.5f);
+        view.setTextSize(11f);
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
@@ -805,11 +817,22 @@ final class ForkPane {
         return login.length() > 0 ? "@" + login : "";
     }
 
-    private TextView softPill(String text) {
-        TextView view = line(text, 10.5f, Theme.textSecondary, false);
-        view.setBackgroundResource(R.drawable.bg_tag);
-        view.setPadding(dp(8), dp(3), dp(8), dp(3));
+    /**
+     * 状态行里的每一枚胶囊都走这里：30dp 高、11sp、左右 10dp 内边距、居中。
+     * 「软件更新」页那三枚（时间 / 状态 / 取消）用的是同一组数值，两页放在一起才看不出差别。
+     */
+    private TextView chip(String text, int color, int background) {
+        TextView view = line(text, 11, color, false);
+        view.setGravity(Gravity.CENTER);
+        view.setSingleLine(true);
+        view.setMinHeight(dp(30));
+        view.setPadding(dp(10), 0, dp(10), 0);
+        view.setBackgroundResource(background);
         return view;
+    }
+
+    private TextView softPill(String text) {
+        return chip(text, Theme.textSecondary, R.drawable.bg_tag);
     }
 
     /**
@@ -818,10 +841,23 @@ final class ForkPane {
      * 加载完写「已刷新」，同一件事在另一页叫「空闲 / 正在检测…」，两页对不上。
      */
     private TextView statePill(String label, int color, int background) {
-        TextView view = line(label, 10.5f, color, false);
-        view.setBackgroundResource(background);
-        view.setPadding(dp(9), dp(3), dp(9), dp(3));
+        return chip(label, color, background);
+    }
+
+    /** 只在这一跑还在跑的时候出现；点一下就是「别比了」。 */
+    private TextView cancelChip() {
+        TextView view = chip(act.getString(cancelRequested ? R.string.cancelling : R.string.cancel),
+                Theme.danger, R.drawable.bg_tag);
+        view.setContentDescription("取消本次仓库对比");
+        view.setOnClickListener(v -> cancelRun());
         return view;
+    }
+
+    private void cancelRun() {
+        if (!busy || cancelRequested) return;
+        cancelRequested = true;
+        actionMsg = act.getString(R.string.cancelling);
+        render();
     }
 
     private View statusPill() {
@@ -848,7 +884,7 @@ final class ForkPane {
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView view = new TextView(act);
         view.setText(text, TextView.BufferType.SPANNABLE);
-        view.setTextSize(11.5f);
+        view.setTextSize(11f);
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
@@ -1170,6 +1206,7 @@ final class ForkPane {
         busy = true;
         actionMsg = "";
         lastError = "";
+        cancelRequested = false;
         busySince = System.currentTimeMillis();
         final int gen = ++runGen;
         setHint("正在读取账号…", Theme.textSecondary);
@@ -1231,6 +1268,7 @@ final class ForkPane {
                 for (JSONObject repo : todo) {
                     // A newer run (or the page being torn down) makes this loop pointless work.
                     if (gen != runGen) return;
+                    if (cancelRequested) break;
                     index++;
                     final int current = index;
                     final int total = todo.size();
@@ -1251,11 +1289,22 @@ final class ForkPane {
             }
 
             final String error = failure;
+            final boolean cancelled = cancelRequested;
             if (gen != runGen) return;
             ui(() -> {
                 busy = false;
                 busySince = 0;
+                cancelRequested = false;
                 CheckService.stop(act);
+                if (cancelled) {
+                    // 取消也保留了已经比完的那部分：不更新时间戳，但状态不再是「刷新中」。
+                    actionMsg = act.getString(R.string.state_cancelled) + " · 已比 " + results.size()
+                            + "/" + selected.size();
+                    lastError = "";
+                    ForkNotify.cancel(act);
+                    render();
+                    return;
+                }
                 if (error != null) {
                     lastError = error;
                     setHint(error, Theme.danger);
@@ -1475,6 +1524,7 @@ final class ForkPane {
             } catch (InterruptedException error) {
                 return "";
             }
+            if (cancelRequested) return "";
             try {
                 String body = api("/repos/" + hub + "/actions/runs?per_page=5");
                 JSONArray runs = new JSONObject(body).optJSONArray("workflow_runs");

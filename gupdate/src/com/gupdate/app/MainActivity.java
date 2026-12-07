@@ -287,10 +287,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 setForkMode(true);
             }
             // Fork 跟进也在冷启动时自动跑一遍，和上面那次软件更新检测并行，谁都不等谁。
-            main.postDelayed(() -> {
-                if (gone()) return;
-                if (forkPane != null) forkPane.kickoff();
-            }, 1500L);
+            if (settings == null || settings.autoCheckOnLaunch) {
+                main.postDelayed(() -> {
+                    if (gone()) return;
+                    if (forkPane != null) forkPane.kickoff();
+                }, 1500L);
+            }
         } catch (Throwable error) {
             // 底栏是附加功能：装不上就退回单页，不能让整个列表跟着白屏。
             Crash.note(this, "bottom bar " + error);
@@ -496,6 +498,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * the app should not need a second tap. Resuming from recents does not re-check.
      */
     private void postLaunchCheck() {
+        // 冷启动自动检测是可关的：开关在「设置 → 启动时自动检测」，
+        // 关掉之后冷启动什么都不跑，只留手动刷新。
+        if (settings == null || !settings.autoCheckOnLaunch) return;
         if (launchCheckStarted) return;
         launchCheckStarted = true;
         main.postDelayed(() -> {
@@ -1913,6 +1918,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         retryFailed();
                     });
         }
+        addSheetRow(body, R.drawable.ic_refresh, R.string.menu_auto_check,
+                settings.autoCheckOnLaunch ? "开 · 打开就检测一遍"
+                        : "关 · 只在手动刷新时检测", v -> {
+                    settings.autoCheckOnLaunch = !settings.autoCheckOnLaunch;
+                    settings.save(this);
+                    dismissSheet();
+                    Toast.makeText(this, settings.autoCheckOnLaunch
+                            ? "冷启动会自动检测" : "冷启动不再自动检测", Toast.LENGTH_SHORT).show();
+                });
         addSheetRow(body, R.drawable.ic_clock, R.string.menu_history, "最近 30 次", v -> {
             dismissSheet();
             showHistory();
