@@ -176,14 +176,29 @@ final class InstallFlow {
     private void startTokenDownload(final TrackedItem item, final TrackedItem.Asset asset,
                                     final String token) {
         final String label = item.displayName() + " · " + Format.size(asset.size);
-        toast("已开始下载（带授权）");
-        TokenFetch.start(act, item, asset, token, (file, error) -> {
-            if (file == null) {
-                toast("下载失败：" + error);
-                return;
-            }
-            offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
-        });
+        final String name = asset.name == null ? "" : asset.name;
+        final long declared = asset.size;
+        // 这条路由自己拉流，系统 DownloadManager 的通知不会出现，进度得自己发一条；
+        // 发不出去（通知权限没开）就直说，免得又是一次「点了没反应」。
+        boolean shown = DownloadNotify.progress(act, name, 0, declared);
+        toast(shown ? "已开始下载，进度看通知栏" : "已开始下载，但通知权限没开，看不到进度");
+        TokenFetch.start(act, item, asset, token,
+                (done, total) -> DownloadNotify.progress(act, name, done,
+                        total > 0 ? total : declared),
+                (file, error) -> {
+                    if (file == null) {
+                        if ("已取消".equals(error)) {
+                            DownloadNotify.clear(act);
+                            toast("已取消下载");
+                            return;
+                        }
+                        DownloadNotify.failed(act, name, error);
+                        toast("下载失败：" + error);
+                        return;
+                    }
+                    DownloadNotify.finished(act, name);
+                    offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
+                });
     }
 
     /**

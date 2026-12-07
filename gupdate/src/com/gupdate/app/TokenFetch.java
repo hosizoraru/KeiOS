@@ -3,6 +3,7 @@ package com.gupdate.app;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -31,12 +32,20 @@ final class TokenFetch {
         void onDone(File file, String error);
     }
 
+    /** 下载进度；总长为 0 表示服务端没给 Content-Length。 */
+    interface Step {
+        void onStep(long done, long total);
+    }
+
     /** 300 MB. Anything past this is not an installer someone wants installed. */
     private static final long MAX_BYTES = 300L * 1024 * 1024;
     private static final int TIMEOUT_CONNECT = 15000;
     private static final int TIMEOUT_READ = 60000;
 
     private static boolean busy;
+    /** 只有一条下载在跑（busy 保证），进度出口和取消标记放这里就够。 */
+    private static volatile Step step;
+    private static volatile boolean cancelled;
 
     private TokenFetch() {
     }
@@ -54,7 +63,7 @@ final class TokenFetch {
      * for its owner/repo pair, to look the asset up by API when the plain URL is refused.
      */
     static void start(final Context context, final TrackedItem item, final TrackedItem.Asset asset,
-                      final String token, final Done done) {
+                      final String token, final Step progress, final Done done) {
         if (asset == null || asset.url == null || asset.url.isEmpty()) {
             done.onDone(null, "没有下载地址");
             return;
@@ -68,6 +77,8 @@ final class TokenFetch {
             return;
         }
         busy = true;
+        cancelled = false;
+        step = progress;
         final Context app = context.getApplicationContext();
         final String raw = token.trim();
         new Thread(new Runnable() {
@@ -81,6 +92,7 @@ final class TokenFetch {
                     error = explain(failure);
                 } finally {
                     busy = false;
+                    step = null;
                 }
                 final File result = file;
                 final String message = error;
@@ -214,21 +226,53 @@ final class TokenFetch {
         OutputStream output = new FileOutputStream(part);
         byte[] chunk = new byte[65536];
         long total = 0;
+        long lastAt = 0;
         try {
+            report(0, length);
             int read;
             while ((read = input.read(chunk)) > 0) {
                 total += read;
                 if (total > MAX_BYTES) throw new IOException("文件超过上限");
+                if (cancelled) throw new IOException("已取消");
                 output.write(chunk, 0, read);
+                long now = SystemClock.elapsedRealtime();
+                // 通知栏一秒刷几十次没有意义，250ms 一帧足够看出在动。
+                if (lastAt == 0 || now - lastAt >= 250 || (length > 0 && total >= length)) {
+                    lastAt = now;
+                    report(total, length);
+                }
             }
             output.flush();
+            report(total, length > 0 ? length : total);
         } finally {
             try {
                 output.close();
             } catch (Exception ignored) {
             }
             input.close();
+            // 取消或中途断开都要把半成品删掉，否则下次会留一堆 .part。
+            if (cancelled || (length > 0 && total < length)) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
         }
+    }
+
+    /** 进度只往主线程送，界面和通知都在那边。 */
+    private static void report(final long done, final long total) {
+        final Step sink = step;
+        if (sink == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                if (step == sink) sink.onStep(done, total);
+            }
+        });
+    }
+
+    /** 用户在通知栏点了「取消」；下一次读块时退出。 */
+    static void cancel() {
+        if (busy) cancelled = true;
     }
 
     private static String explain(Exception failure) {
