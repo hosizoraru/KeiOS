@@ -115,6 +115,16 @@ final class Ui {
         }, 0f);
     }
 
+    /**
+     * Two-way decision with labels that say what the buttons do. {@code Ui.confirm} can only ask
+     * "continue?", which is wrong whenever the alternative is a real second choice.
+     */
+    static void choice(Activity activity, String title, String message, String neutralLabel,
+                       final Runnable onNeutral, String primaryLabel, final Runnable onPrimary) {
+        card(activity, title, messageView(activity, message), neutralLabel, primaryLabel,
+                onNeutral, onPrimary, 0f);
+    }
+
     static void message(Activity activity, String title, String message) {
         card(activity, title, messageView(activity, message), null, null, 0f);
     }
@@ -276,6 +286,15 @@ final class Ui {
      */
     private static void card(Activity activity, String title, View body,
                              final Runnable neutral, final Runnable primary, float heightRatio) {
+        card(activity, title, body, null, null, neutral, primary, heightRatio);
+    }
+
+    /**
+     * Same card with caller-supplied button labels; a null label falls back to 取消 / 确定.
+     */
+    private static void card(Activity activity, String title, View body, String neutralLabel,
+                             String primaryLabel, final Runnable neutral, final Runnable primary,
+                             float heightRatio) {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable shape = new GradientDrawable();
@@ -326,13 +345,17 @@ final class Ui {
             actions.setGravity(Gravity.END);
             actions.setPadding(0, dp(activity, 6), 0, 0);
             if (neutral != null) {
-                actions.addView(button(activity, activity.getString(R.string.cancel), SUB, v -> {
+                String label = neutralLabel == null || neutralLabel.isEmpty()
+                        ? activity.getString(R.string.cancel) : neutralLabel;
+                actions.addView(button(activity, label, SUB, v -> {
                     dismiss(activity);
                     neutral.run();
                 }));
             }
             if (primary != null) {
-                actions.addView(button(activity, activity.getString(R.string.ok), ACCENT, v -> {
+                String label = primaryLabel == null || primaryLabel.isEmpty()
+                        ? activity.getString(R.string.ok) : primaryLabel;
+                actions.addView(button(activity, label, ACCENT, v -> {
                     dismiss(activity);
                     primary.run();
                 }));
