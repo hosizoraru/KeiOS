@@ -27,9 +27,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
@@ -1239,7 +1237,7 @@ final class ForkPane {
             try {
                 JSONObject me = new JSONObject(api("/user"));
                 login = me.optString("login", "");
-                scopes = fetchScopes();
+                scopes = ForkApi.scopes(token());
             } catch (Throwable error) {
                 failure = apiError(error);
             }
@@ -1724,88 +1722,11 @@ final class ForkPane {
     }
 
     private String apiRaw(String path, int capBytes) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(20000);
-        connection.setRequestProperty("Authorization", "Bearer " + token());
-        connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("User-Agent", "G-Update-Android");
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        int code = connection.getResponseCode();
-        readRate(connection);
-        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : read(in, capBytes);
-        // 不 disconnect：读完就还给 keep-alive 池，对比九条仓库不用握九次手。
-        if (code != 200) throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 90));
-        return body;
+        return ForkApi.raw(token(), path, capBytes, left -> rateLeft = left);
     }
 
     private String apiCall(String method, String path, String payload) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
-        connection.setRequestMethod(method);
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(25000);
-        connection.setRequestProperty("Authorization", "Bearer " + token());
-        connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("Content-Type", "application/json");
-        connection.setRequestProperty("User-Agent", "G-Update-Android");
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        connection.setDoOutput(true);
-        byte[] data = payload == null ? new byte[0] : payload.getBytes("UTF-8");
-        connection.setFixedLengthStreamingMode(data.length);
-        OutputStream out = connection.getOutputStream();
-        out.write(data);
-        out.close();
-        int code = connection.getResponseCode();
-        readRate(connection);
-        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : read(in, 0);
-        if (code != 200 && code != 201 && code != 202 && code != 204) {
-            throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 110)
-                    + (code == 403 ? "（scope 要 repo + workflow）" : ""));
-        }
-        return body;
-    }
-
-    private void readRate(HttpURLConnection connection) {
-        String remain = connection.getHeaderField("X-RateLimit-Remaining");
-        if (remain != null) {
-            try {
-                rateLeft = Integer.parseInt(remain.trim());
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private String fetchScopes() {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL(API + "/user").openConnection();
-            connection.setConnectTimeout(8000);
-            connection.setReadTimeout(15000);
-            connection.setRequestProperty("Authorization", "Bearer " + token());
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("User-Agent", "G-Update-Android");
-            int code = connection.getResponseCode();
-            String value = connection.getHeaderField("X-OAuth-Scopes");
-            if (code != 200 || value == null) return "";
-            return value.trim();
-        } catch (Throwable ignored) {
-            return "";
-        } finally {
-            try {
-                if (connection != null) connection.disconnect();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private static String apiMessage(String body) {
-        try {
-            return new JSONObject(body).optString("message", clip(body, 80));
-        } catch (Throwable error) {
-            return clip(body, 80);
-        }
+        return ForkApi.call(token(), method, path, payload, left -> rateLeft = left);
     }
 
     private String apiError(Throwable error) {
@@ -1814,10 +1735,10 @@ final class ForkPane {
         if (message.indexOf("403") >= 0) {
             String detail = message.substring(message.indexOf("403") + 3).trim();
             String scope = scopes.length() > 0 ? "当前 scope：" + scopes : "fine-grained token 要 Contents: Read and write";
-            return "403 被拒" + (detail.length() > 0 ? "：" + clip(detail, 80) : "") + "（" + scope + "）";
+            return "403 被拒" + (detail.length() > 0 ? "：" + ForkApi.clip(detail, 80) : "") + "（" + scope + "）";
         }
         if (message.indexOf("422") >= 0) {
-            return "422 冲突：" + clip(message.substring(message.indexOf("422") + 3).trim(), 80);
+            return "422 冲突：" + ForkApi.clip(message.substring(message.indexOf("422") + 3).trim(), 80);
         }
         if (message.indexOf("404") >= 0) return "404：仓库或分支不存在";
         return message.length() > 0 ? message : error.getClass().getSimpleName();
@@ -2127,18 +2048,35 @@ final class ForkPane {
         return message;
     }
 
-    private static String clip(String text, int max) {
-        if (text == null) return "";
-        String flat = text.replace('\n', ' ').trim();
-        return flat.length() <= max ? flat : flat.substring(0, max) + "…";
-    }
 
+    /** 从 JSON 原文里抠一个字符串值：key 里已经带了左引号，读到下一个引号为止。 */
     private static String pick(String source, String key) {
+        if (source == null) return "";
         int index = source.indexOf(key);
         if (index < 0) return "";
         int start = index + key.length();
-        int end = source.indexOf('"', start);
-        return end > start ? source.substring(start, end) : "";
+        int end = start;
+        while (end < source.length()) {
+            char c = source.charAt(end);
+            if (c == '"' || c == ',' || c == '\n' || c == '}') break;
+            end++;
+        }
+        return source.substring(start, end).trim();
+    }
+
+    private static int pickInt(String source, String key) {
+        if (source == null) return 0;
+        int index = source.indexOf(key);
+        if (index < 0) return 0;
+        int start = index + key.length();
+        int end = start;
+        while (end < source.length()
+                && (Character.isDigit(source.charAt(end)) || source.charAt(end) == '-')) end++;
+        try {
+            return Integer.parseInt(source.substring(start, end));
+        } catch (Throwable error) {
+            return 0;
+        }
     }
 
     private static int toInt(String value) {
@@ -2150,7 +2088,7 @@ final class ForkPane {
         }
     }
 
-    /** How many files the compare call reported changing — read off the payload, no extra request. */
+    /** /compare 的响应里 files 数组有多少项，数 filename 出现次数就够了，不解析整个树。 */
     private static int countFiles(String body) {
         if (body == null) return 0;
         int start = body.indexOf("\"files\":");
@@ -2166,34 +2104,6 @@ final class ForkPane {
         return count;
     }
 
-    private static int pickInt(String source, String key) {
-        int index = source.indexOf(key);
-        if (index < 0) return 0;
-        int start = index + key.length();
-        int end = start;
-        while (end < source.length()
-                && (Character.isDigit(source.charAt(end)) || source.charAt(end) == '-')) end++;
-        try {
-            return Integer.parseInt(source.substring(start, end));
-        } catch (Throwable error) {
-            return 0;
-        }
-    }
-
-    private static String read(InputStream in, int cap) throws Exception {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[8192];
-        int read;
-        int total = 0;
-        while ((read = in.read(chunk)) > 0) {
-            buffer.write(chunk, 0, read);
-            total += read;
-            if (cap > 0 && total >= cap) break;
-        }
-        in.close();
-        return new String(buffer.toByteArray(), "UTF-8");
-    }
-
     /** 清单文件走镜像，本地直连 raw.githubusercontent.com 会超时。 */
     private static String fetch(String url, int connectMs, int readMs) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
@@ -2204,7 +2114,7 @@ final class ForkPane {
         connection.setRequestProperty("Cache-Control", "no-cache");
         int code = connection.getResponseCode();
         InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : read(in, 0);
+        String body = in == null ? "" : ForkApi.read(in, 0);
         connection.disconnect();
         if (code != 200) throw new Exception("HTTP " + code);
         return body;

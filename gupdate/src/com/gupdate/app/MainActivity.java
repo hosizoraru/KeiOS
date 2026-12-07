@@ -5,7 +5,6 @@ import android.view.WindowInsets;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -109,36 +108,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private Settings settings;
     private final List<TrackedItem> allItems = new ArrayList<>();
     private final Set<String> expanded = new HashSet<>();
-    /** DownloadManager id → what we asked for, so a finished download can be checked and installed. */
-    private final Map<Long, Pending> pendingDownloads = new LinkedHashMap<>();
-
-    /** One in-flight download: what to call it, and which entry/asset it belongs to. */
-    private static final class Pending {
-        final String label;
-        final TrackedItem item;
-        final TrackedItem.Asset asset;
-        /** 带 Token 自己下的文件；为空表示 DownloadManager 的队列里那份。 */
-        final File localFile;
-        long downloadId = DownloadHelper.NOT_OURS;
-
-        Pending(String label, TrackedItem item, TrackedItem.Asset asset) {
-            this(label, item, asset, null);
-        }
-
-        Pending(String label, TrackedItem item, TrackedItem.Asset asset, File localFile) {
-            this.label = label;
-            this.item = item;
-            this.asset = asset;
-            this.localFile = localFile;
-        }
-    }
-    private android.content.BroadcastReceiver downloadReceiver;
+    private InstallFlow installFlow;
     private String focusId = "";
     /** 本次检测里有新版本的仓库，只留前 6 个，写进检测历史用。 */
     private final List<String> changedThisRun = new ArrayList<>();
-    /** Kept so a download can resume by itself after the install or storage prompt. */
-    private TrackedItem pendingDownloadItem;
-    private TrackedItem.Asset pendingDownloadAsset;
 
     private int sortMode = SORT_RECENT;
     private boolean orderAsc = false;
@@ -288,7 +261,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             return true;
         });
         installPullToRefresh();
-        registerDownloadReceiver();
+        installFlow = new InstallFlow(this);
+        installFlow.attach();
 
         updateHeader();
         applyFilter();
@@ -553,29 +527,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             autoMatchPackages();
             adapter.notifyDataSetChanged();
             updateHeader();
-            resumePendingDownload();
+            installFlow.resumeAfterPermission();
         }
     }
 
     /** Comes back from "install unknown apps": continue the download the user had started. */
-    private void resumePendingDownload() {
-        if (pendingDownloadAsset == null || pendingDownloadItem == null) return;
-        if (!Perm.install(this) || !Perm.storage(this)) return;
-        TrackedItem item = pendingDownloadItem;
-        TrackedItem.Asset asset = pendingDownloadAsset;
-        pendingDownloadItem = null;
-        pendingDownloadAsset = null;
-        downloadAsset(item, asset);
-    }
-
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (requestCode == 2002 && granted && pendingDownloadAsset != null) {
-            resumePendingDownload();
+        if (requestCode == 2002 && granted && installFlow.hasPending()) {
+            installFlow.resumeAfterPermission();
             return;
         }
         if (!granted && requestCode == 2001) {
@@ -587,13 +551,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     protected void onDestroy() {
         // Let the Fork page drop whatever it still has in flight before the view tree goes away.
         if (forkPane != null) forkPane.onDestroy();
-        if (downloadReceiver != null) {
-            try {
-                unregisterReceiver(downloadReceiver);
-            } catch (Exception ignored) {
-            }
-            downloadReceiver = null;
-        }
+        if (installFlow != null) installFlow.detach();
         worker.shutdownNow();
         if (isFinishing()) CheckService.stop(this);
         super.onDestroy();
@@ -3098,72 +3056,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     @Override
     public void onDownloadAsset(TrackedItem item, TrackedItem.Asset asset) {
-        downloadAsset(item, asset);
-    }
-
-    /** Built-in download via DownloadManager; the receiver below prompts to install when done. */
-    private void downloadAsset(TrackedItem item, TrackedItem.Asset asset) {
-        String name = asset.name == null ? "" : asset.name.toLowerCase(Locale.ROOT);
-        if (!name.endsWith(".apk")) {
-            toast("这个文件不是 APK，交给浏览器处理");
-            openUrl(asset.url);
-            return;
-        }
-        // 外部下载器开关：开着就不碰内置下载，直接把直链丢给系统浏览器，
-        // 让浏览器 / 第三方下载器自己接（它们有自己的续传、多线程和目录选择）。
-        if (settings != null && settings.externalDownload) {
-            toast("已交给系统浏览器下载");
-            openUrl(asset.url);
-            return;
-        }
-        if (!Perm.install(this)) {
-            pendingDownloadItem = item;
-            pendingDownloadAsset = asset;
-            Ui.confirm(this, "需要安装授权",
-                    "系统还没允许 G-Update 安装应用，先开启再继续下载？",
-                    () -> Perm.openInstallSettings(this));
-            return;
-        }
-        pendingDownloadItem = null;
-        pendingDownloadAsset = null;
-        // 有 Token 就走自带的下载：DownloadManager 加不了 Authorization，私有仓库的资产
-        // 在它手里只会得到一个 404。公共仓库走这条路也一样能下，省得分两条逻辑。
-        String token = TrackStore.token(this);
-        if (TokenFetch.usable(token)) {
-            startTokenDownload(item, asset, token.trim());
-            return;
-        }
-        if (Build.VERSION.SDK_INT < 29
-                && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 2002);
-            toast("需要存储权限才能下载，请再点一次下载");
-            return;
-        }
-        long id = DownloadHelper.enqueue(this, asset,
-                item.displayName() + " · " + Format.size(asset.size));
-        if (id == DownloadHelper.NOT_OURS) {
-            toast("无法创建下载任务，改用浏览器");
-            openUrl(asset.url);
-            return;
-        }
-        pendingDownloads.put(id,
-                new Pending(item.displayName() + " · " + Format.size(asset.size), item, asset));
-        toast("已加入下载，完成后会提示安装");
-    }
-
-    /** 带 Token 的下载：自己拉流，落在应用私有目录，装的时候经 ApkProvider 交出去。 */
-    private void startTokenDownload(final TrackedItem item, final TrackedItem.Asset asset,
-                                    final String token) {
-        final String label = item.displayName() + " · " + Format.size(asset.size);
-        toast("已开始下载（带授权）");
-        TokenFetch.start(this, item, asset, token, (file, error) -> {
-            if (file == null) {
-                toast("下载失败：" + error);
-                return;
-            }
-            offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
-        });
+        installFlow.download(item, asset);
     }
 
     private void confirmRemove(final TrackedItem item) {
@@ -3182,108 +3075,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 });
     }
 
-    // ------------------------------------------------------------ downloads
-
-    private void registerDownloadReceiver() {
-        downloadReceiver = new android.content.BroadcastReceiver() {
-            @Override
-            public void onReceive(android.content.Context context, Intent intent) {
-                if (!android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE
-                        .equals(intent.getAction())) {
-                    return;
-                }
-                long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
-                        DownloadHelper.NOT_OURS);
-                final Pending pending = pendingDownloads.remove(id);
-                if (pending == null) return;
-                if (!DownloadHelper.isFinished(MainActivity.this, id)) {
-                    toast("下载失败：" + pending.label);
-                    return;
-                }
-                offerInstall(pending, id);
-            }
-        };
-        android.content.IntentFilter filter =
-                new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        Intent sticky;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            sticky = registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            sticky = registerReceiver(downloadReceiver, filter);
-        }
-        if (sticky != null) {
-            long id = sticky.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID,
-                    DownloadHelper.NOT_OURS);
-            Pending pending = pendingDownloads.remove(id);
-            if (pending != null) {
-                offerInstall(pending, id);
-            }
-        }
-    }
-
-    /**
-     * The three ways an install dies without an explanation are decided here, before the installer
-     * is even opened: the file is not the app we bound, it was signed with another key, or it wants
-     * a newer Android than this phone runs. All three are readable from the downloaded file.
-     */
-    private void offerInstall(final Pending pending, final long downloadId) {
-        pending.downloadId = downloadId;
-        final DownloadHelper.ApkInfo apk = pending.localFile != null
-                ? DownloadHelper.inspectFile(this, pending.localFile)
-                : DownloadHelper.inspectDownload(this,
-                        pending.asset == null ? "" : pending.asset.name);
-        if (apk != null) {
-            if (apk.minSdk > Build.VERSION.SDK_INT) {
-                Ui.message(this, "装不上：版本要求更高",
-                        (pending.label == null ? "这个安装包" : pending.label)
-                                + " 要求 Android API " + apk.minSdk
-                                + "，本机是 API " + Build.VERSION.SDK_INT + "。\n\n"
-                                + "这不是签名或下载的问题，系统会直接拒绝。可以到仓库里找兼容旧系统的"
-                                + "安装包，或者等作者下调 minSdk。");
-                return;
-            }
-            String bound = pending.item == null || pending.item.packageName == null
-                    ? "" : pending.item.packageName.trim();
-            if (!apk.packageName.isEmpty() && !bound.isEmpty() && !bound.equals(apk.packageName)) {
-                Ui.confirm(this, "安装包和绑定不一致",
-                        "下载的安装包其实是 " + apk.packageName + "，你给这条绑定的是 " + bound
-                                + "。\n\n装下去会变成一个单独的 App，不会更新你原来那个。确定继续？",
-                        () -> fireInstaller(pending));
-                return;
-            }
-            String target = bound.isEmpty() ? apk.packageName : bound;
-            DownloadHelper.ApkInfo installed = DownloadHelper.inspectInstalled(this, target);
-            if (installed != null && !installed.signers.isEmpty()
-                    && !DownloadHelper.sameSigner(installed, apk)) {
-                Ui.message(this, "装不上：签名不一致",
-                        "本机 " + target + " 的证书是 " + installed.signerShort()
-                                + "…，这个安装包是 " + apk.signerShort() + "…。\n\n"
-                                + "Android 不允许用不同证书覆盖安装，会直接报「应用未安装」。"
-                                + "想装只能先卸载旧版本，但那会清掉这个 App 的数据——"
-                                + "所以更可能是作者换了签名，值得先去仓库确认一下。");
-                return;
-            }
-        }
-        fireInstaller(pending);
-    }
-
-    private void fireInstaller(final Pending pending) {
-        Ui.confirm(this, "下载完成",
-                (pending.label == null ? "安装包" : pending.label) + " 已下载，现在安装？",
-                () -> {
-                    boolean opened = pending.localFile != null
-                            ? DownloadHelper.installFile(MainActivity.this, pending.localFile)
-                            : DownloadHelper.install(MainActivity.this, pending.downloadId);
-                    if (!opened) toast("无法启动安装器，请到下载目录手动安装");
-                });
-    }
-
-    // ------------------------------------------------------------ helpers
-
-    /**
-     * 已安装版本带一层 15 秒缓存：一轮检测里这一行要被问几十次（进度、通知、列表绑定），
-     * 每次都 getPackageInfo 就是几十次跨进程调用，全压在 UI 线程上。
-     */
     private String installedVersion(String packageName) {
         if (packageName == null || packageName.trim().isEmpty()) return "";
         String key = packageName.trim();
@@ -3305,7 +3096,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return value;
     }
 
-    private void openUrl(String url) {
+    void openUrl(String url) {
         if (url == null || url.isEmpty()) {
             toast("这条还没有链接");
             return;
@@ -3322,6 +3113,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         if (manager == null) return;
         manager.setPrimaryClip(ClipData.newPlainText("kei", text));
         toast(getString(R.string.copied));
+    }
+
+    Settings settingsNow() {
+        return settings;
     }
 
     private void toast(String text) {
