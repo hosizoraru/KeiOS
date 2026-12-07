@@ -74,7 +74,12 @@
     <string name="refresh">刷新</string>
     <string name="clear">清空</string>
     <string name="export_title">导出</string>
-    <string name="import_title">导入 / 恢复</string>
+    <string name="import_title">导入</string>
+    <string name="opt_external_download">外部下载器</string>
+    <string name="opt_external_download_desc">开着就把 APK 交给系统浏览器，适合用第三方下载器或断点续传；关着走应用内置下载（下载完直接提示安装）。</string>
+    <string name="debug_copy">复制诊断信息</string>
+    <string name="debug_export">导出为 .txt</string>
+    <string name="download_section">下载</string>
     <string name="export_backup">完整备份</string>
     <string name="export_backup_hint">设置、清单、清单页偏好、Token</string>
     <string name="export_tracks">只导出清单</string>

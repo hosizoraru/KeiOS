@@ -44,6 +44,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
@@ -1887,37 +1888,23 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }), weightParams());
         body.addView(actions);
 
-        addSheetRow(body, R.drawable.ic_check, R.string.menu_display_mode, Theme.label(settings),
-                v -> {
-                    dismissSheet();
-                    showDisplayModeDialog();
-                });
-        addSheetRow(body, R.drawable.ic_bug, R.string.menu_debug, "诊断信息与日志", v -> {
-            dismissSheet();
-            showDebug();
-        });
-        addSheetRow(body, R.drawable.ic_bell, R.string.menu_notify,
-                notifySummary(), v -> {
-                    dismissSheet();
-                    showNotifySettings();
-                });
-        addSheetRow(body, R.drawable.ic_check, R.string.menu_permissions, Perm.summary(this), v -> {
-            dismissSheet();
-            startActivity(new Intent(this, PermissionsActivity.class));
-        });
+        // 顺序按「多久动一次」排：天天点的在上面，配完就不用管的沉到底。
         addSheetRow(body, R.drawable.ic_swap, R.string.menu_sort,
                 sortLabel() + " · " + (orderAsc ? getString(R.string.order_asc)
                         : getString(R.string.order_desc)), v -> {
                     dismissSheet();
                     showSortSheet();
                 });
-        if (failedCount > 0) {
-            addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
-                    getString(R.string.menu_retry_failed_count, failedCount), v -> {
-                        dismissSheet();
-                        retryFailed();
-                    });
-        }
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_check_settings,
+                "预发行 / 资源过滤 / 外部下载", v -> {
+                    dismissSheet();
+                    showCheckSettings();
+                });
+        addSheetRow(body, R.drawable.ic_share, R.string.menu_fetch_mode,
+                TextUtils.isEmpty(TrackStore.token(this)) ? "未填写 · 限流自动兜底" : "已填写 · 限流自动兜底", v -> {
+                    dismissSheet();
+                    showFetchSheet();
+                });
         addSheetRow(body, R.drawable.ic_refresh, R.string.menu_auto_check,
                 settings.autoCheckOnLaunch ? "开 · 打开就检测一遍"
                         : "关 · 只在手动刷新时检测", v -> {
@@ -1927,19 +1914,36 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     Toast.makeText(this, settings.autoCheckOnLaunch
                             ? "冷启动会自动检测" : "冷启动不再自动检测", Toast.LENGTH_SHORT).show();
                 });
+        if (failedCount > 0) {
+            addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
+                    getString(R.string.menu_retry_failed_count, failedCount), v -> {
+                        dismissSheet();
+                        retryFailed();
+                    });
+        }
         addSheetRow(body, R.drawable.ic_clock, R.string.menu_history, "最近 30 次", v -> {
             dismissSheet();
             showHistory();
         });
-        addSheetRow(body, R.drawable.ic_check, R.string.menu_check_settings, "预发行 / 资源过滤", v -> {
-            dismissSheet();
-            showCheckSettings();
-        });
-        addSheetRow(body, R.drawable.ic_share, R.string.menu_fetch_mode,
-                TextUtils.isEmpty(TrackStore.token(this)) ? "未填写 · 限流自动兜底" : "已填写 · 限流自动兜底", v -> {
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_display_mode, Theme.label(settings),
+                v -> {
                     dismissSheet();
-                    showFetchSheet();
+                    showDisplayModeDialog();
                 });
+        addSheetRow(body, R.drawable.ic_bell, R.string.menu_notify,
+                notifySummary(), v -> {
+                    dismissSheet();
+                    showNotifySettings();
+                });
+        addSheetRow(body, R.drawable.ic_bug, R.string.menu_debug, "复制 / 导出", v -> {
+            dismissSheet();
+            showDebug();
+        });
+        // 权限：装好就不再动的那种，放最后。
+        addSheetRow(body, R.drawable.ic_check, R.string.menu_permissions, Perm.summary(this), v -> {
+            dismissSheet();
+            startActivity(new Intent(this, PermissionsActivity.class));
+        });
 
         showSheet(R.string.menu, body, false, null);
     }
@@ -2025,22 +2029,63 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void showDebug() {
+        final String text = debugText();
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, dp(2), 0, dp(2));
+
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(12f);
+        view.setTextColor(Theme.textPrimary);
+        view.setTypeface(android.graphics.Typeface.MONOSPACE);
+        view.setTextIsSelectable(true);
+        view.setLineSpacing(dp(4), 1f);
+        view.setBackgroundResource(R.drawable.bg_header);
+        int pad = dp(14);
+        view.setPadding(pad, pad, pad, pad);
+        body.addView(view);
+
+        addSheetRow(body, R.drawable.ic_share, R.string.debug_copy, "整段文本进剪贴板", v -> {
+            copy(text);
+            toast("诊断信息已复制");
+        });
+        addSheetRow(body, R.drawable.ic_download, R.string.debug_export,
+                "写进 下载/" + DownloadHelper.FOLDER, v -> {
+                    dismissSheet();
+                    exportDebug(text);
+                });
+
+        showSheet(R.string.debug_title, body, false, null);
+    }
+
+    /** 诊断正文：一行一件事，能直接贴进 issue 或聊天窗口。 */
+    private String debugText() {
         StringBuilder sb = new StringBuilder();
-        sb.append("应用 com.gupdate.app 1.12.13\n");
+        sb.append("G-Update ").append(appVersion()).append('\n');
+        sb.append("机型 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(" · Android ").append(Build.VERSION.RELEASE)
+                .append("（SDK ").append(Build.VERSION.SDK_INT).append("）\n");
+        sb.append("时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+                .format(new Date())).append('\n');
         sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
-        sb.append("抓取方式 ").append("GitHub API（403 时自动 Atom 兜底）")
-                .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）").append("\n");
+        sb.append("抓取方式 GitHub API（403 时自动 Atom 兜底）")
+                .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）")
+                .append('\n');
         sb.append("上次检测 ").append(TrackStore.lastCheckedAt(this) <= 0
-                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this))).append("\n");
+                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this))).append('\n');
         int errors = 0;
         for (TrackedItem item : allItems) {
             if (!item.error.isEmpty()) errors++;
         }
         sb.append("失败项 ").append(errors).append(" 项\n");
-        sb.append("GitHub 额度 ").append(UpdateChecker.rateSummary()).append("\n");
-        sb.append("权限 ").append(Perm.summary(this)).append("\n");
+        sb.append("GitHub 额度 ").append(UpdateChecker.rateSummary()).append('\n');
+        sb.append("权限 ").append(Perm.summary(this)).append('\n');
+        sb.append("显示模式 ").append(Theme.label(settings))
+                .append(" · 启动检测 ").append(settings.autoCheckOnLaunch ? "开" : "关")
+                .append(" · 外部下载 ").append(settings.externalDownload ? "开" : "关").append('\n');
         if (errors > 0) {
-            sb.append("\n最近错误：\n");
+            sb.append("\n最近错误\n");
             int shown = 0;
             for (TrackedItem item : allItems) {
                 if (item.error.isEmpty()) continue;
@@ -2049,19 +2094,61 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             }
         }
         String crash = Crash.latest(this);
-        sb.append("\n上次崩溃 ").append(crash.isEmpty() ? "无" : "有记录").append("\n");
+        sb.append("\n上次崩溃 ").append(crash.isEmpty() ? "无" : "有记录").append('\n');
         if (!crash.isEmpty()) {
-            sb.append(crash.length() > 900 ? crash.substring(0, 900) + "\n…" : crash);
+            sb.append(crash.length() > 1200 ? crash.substring(0, 1200) + "\n…" : crash);
         }
-        final String text = sb.toString();
-        Ui.confirm(this, getString(R.string.debug_title), text, () -> {
-            ClipboardManager clipboard =
-                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("G-Update 诊断", text));
-                toast("诊断信息已复制到剪贴板");
+        return sb.toString();
+    }
+
+    private String appVersion() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName == null ? "?" : info.versionName;
+        } catch (Exception ignored) {
+            return "?";
+        }
+    }
+
+    /** 导出成 txt：Q 以上走 MediaStore 写「下载/G-Update」，更老的直接写公共目录。 */
+    private void exportDebug(String text) {
+        String name = "gupdate-debug-"
+                + new SimpleDateFormat("yyMMdd-HHmm", Locale.CHINA).format(new Date()) + ".txt";
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_DOWNLOADS + "/" + DownloadHelper.FOLDER);
+                Uri uri = getContentResolver().insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("无法创建文件");
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out == null) throw new IOException("无法写入文件");
+                try {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                } finally {
+                    out.close();
+                }
+            } else {
+                File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS), DownloadHelper.FOLDER);
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建目录");
+                java.io.FileWriter writer = new java.io.FileWriter(new File(dir, name));
+                try {
+                    writer.write(text);
+                } finally {
+                    writer.close();
+                }
             }
-        });
+            toast("已导出到 下载/" + DownloadHelper.FOLDER + "/" + name);
+        } catch (Exception error) {
+            Crash.note(this, "导出诊断失败 " + error);
+            toast("导出失败，已改为复制");
+            copy(text);
+        }
     }
 
     // ------------------------------------------------------------ check settings sheet
@@ -2085,6 +2172,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 settings.scanSystem, value -> settings.scanSystem = value);
         addToggle(body, R.string.opt_deep, R.string.opt_deep_desc,
                 settings.deepProfile, value -> settings.deepProfile = value);
+
+        body.addView(sectionLabel(R.string.download_section));
+        addToggle(body, R.string.opt_external_download, R.string.opt_external_download_desc,
+                settings.externalDownload, value -> {
+                    settings.externalDownload = value;
+                    settings.save(this);
+                });
 
         showSheet(R.string.menu_check_settings, body, true, null);
     }
@@ -2954,6 +3048,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         String name = asset.name == null ? "" : asset.name.toLowerCase(Locale.ROOT);
         if (!name.endsWith(".apk")) {
             toast("这个文件不是 APK，交给浏览器处理");
+            openUrl(asset.url);
+            return;
+        }
+        // 外部下载器开关：开着就不碰内置下载，直接把直链丢给系统浏览器，
+        // 让浏览器 / 第三方下载器自己接（它们有自己的续传、多线程和目录选择）。
+        if (settings != null && settings.externalDownload) {
+            toast("已交给系统浏览器下载");
             openUrl(asset.url);
             return;
         }

@@ -19,9 +19,8 @@ final class Settings {
     /** 冷启动（每次打开 App）是否自动跑一遍检测；关掉之后只在手动点刷新时检测。 */
     boolean autoCheckOnLaunch = true;
 
-    /** "api" or "atom". */
-    /** off / 1h / 3h / 6h / 12h / 24h */
-    String downloader = "系统浏览器";
+    /** APK 交给系统浏览器（第三方下载器）而不是内置 DownloadManager。 */
+    boolean externalDownload = false;
     /** system / light / dark */
     String displayMode = "system";
 
@@ -70,7 +69,7 @@ final class Settings {
             settings.preciseVersion = o.optBoolean("preciseVersion", false);
             settings.scanSystem = o.optBoolean("scanSystem", false);
             settings.deepProfile = o.optBoolean("deepProfile", false);
-            settings.downloader = o.optString("downloader", "系统浏览器");
+            settings.externalDownload = o.optBoolean("externalDownload", false);
             settings.displayMode = o.optString("displayMode", "system");
             settings.sortMode = o.optInt("sortMode", 0);
             settings.orderAsc = o.optBoolean("orderAsc", false);
@@ -102,7 +101,7 @@ final class Settings {
             o.put("preciseVersion", preciseVersion);
             o.put("scanSystem", scanSystem);
             o.put("deepProfile", deepProfile);
-            o.put("downloader", downloader);
+            o.put("externalDownload", externalDownload);
             o.put("displayMode", displayMode);
             o.put("sortMode", sortMode);
             o.put("orderAsc", orderAsc);
