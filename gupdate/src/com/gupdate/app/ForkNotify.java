@@ -21,7 +21,7 @@ import java.lang.reflect.Method;
  * Fork 跟进页的提醒：一个固定 id、一个渠道。检测时是带进度环的常驻通知，
  * HyperOS 上同一份载荷直接渲染成超级岛；检测结束后原地变成结果态。
  *
- * 判定链和载荷结构照抄 KeiNotify（协议版本读 Settings.System、特性位读
+ * 判定链和载荷结构照抄 GUpdateNotify（协议版本读 Settings.System、特性位读
  * persist.sys.feature.island、权限只做展示不二次拦截），所以两个页面里
  * 任意一个能出岛，另一个也一定出得来。
  */
@@ -246,7 +246,7 @@ final class ForkNotify {
             try {
                 island = canUseSuperIsland(context) || Settings.load(context).islandBypass;
                 // 软件更新正在检测时让出超级岛：两边同时出岛会互相顶掉，只能看到一个进度。
-                if (KeiNotify.running) island = false;
+                if (GUpdateNotify.running) island = false;
             } catch (Throwable ignored) {
             }
             if (island) {

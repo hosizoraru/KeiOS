@@ -79,6 +79,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private static final int FILTER_UPDATE = 1;
     private static final int FILTER_FAILED = 2;
     private static final int FILTER_PRE = 3;
+    /** Channel view: everything that follows stable releases (the complement of FILTER_PRE). */
+    private static final int FILTER_STABLE = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -97,7 +99,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private EditText searchInput;
     private TextView cancelView;
     private LinearLayout filterBar;
-    private final TextView[] filterCells = new TextView[4];
+    private final TextView[] filterCells = new TextView[5];
     private View emptyStateView;
     private View selectionBar;
     private TextView selectionCountView;
@@ -176,10 +178,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         setContentView(R.layout.activity_main);
         screen = findViewById(R.id.screen);
         Backdrop.wash(screen);
-        // 底部那条渐隐不画了：它会在底栏正上方压一条实色带，正好是「白边」的来源。
-        // 现在内容直接从半透明胶囊下面滚过去，不需要它兜底。
-        View fadeView = findViewById(R.id.fade);
-        if (fadeView != null) fadeView.setVisibility(View.GONE);
         Edge.fit(screen);
 
         listView = findViewById(R.id.list);
@@ -210,7 +208,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         sortMode = settings.sortMode;
         orderAsc = settings.orderAsc;
         filterMode = settings.filterMode;
-        KeiNotify.ensureChannel(this);
+        GUpdateNotify.ensureChannel(this);
         maybeAskNotificationPermission();
         adapter = new TrackAdapter(this, this);
         listView.setAdapter(adapter);
@@ -229,6 +227,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 cancelView.setEnabled(false);
             }
         });
+        // 四个数字胶囊就是四种视图的入口，和 Fork 页那排统计胶囊同一套交互：
+        // 点一下筛过去，再点一下回到全部，当前生效的那一枚加粗。
+        totalView.setOnClickListener(v -> setFilter(FILTER_ALL, true));
+        stableView.setOnClickListener(v -> toggleFilter(FILTER_STABLE));
+        preView.setOnClickListener(v -> toggleFilter(FILTER_PRE));
         // The "失败 N" cell is the natural way into the failed subset: 10 failures mixed into 30
         // rows are impossible to locate by scrolling.
         failedView.setOnClickListener(v -> {
@@ -236,7 +239,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 toast("这次没有失败项");
                 return;
             }
-            setFilter(FILTER_FAILED, true);
+            toggleFilter(FILTER_FAILED);
         });
         findViewById(R.id.btnSelectAll).setOnClickListener(v -> selectAllVisible());
         findViewById(R.id.btnSelectionDone).setOnClickListener(v -> exitSelection());
@@ -285,6 +288,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             }
             // Fork 跟进也在冷启动时自动跑一遍，和上面那次软件更新检测并行，谁都不等谁。
             main.postDelayed(() -> {
+                if (gone()) return;
                 if (forkPane != null) forkPane.kickoff();
             }, 1500L);
         } catch (Throwable error) {
@@ -318,9 +322,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         decor.removeView(base);
 
         FrameLayout host = new FrameLayout(this);
-        // 两页各自缩进 74dp 让位给底栏，那条空隙原本露的是窗口背景色（浅色下是 #F4F5F7），
-        // 和页面的顶部蓝晕对不上，看着像底部贴了一条白边。host 铺同一层 wash 就接上了。
-        Backdrop.wash(host);
+        // 两页现在都不给自己留底部空白了，页面本身铺满 host，不用再给 host 补一层底色。
         host.addView(base, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -554,6 +556,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     @Override
     protected void onDestroy() {
+        // Let the Fork page drop whatever it still has in flight before the view tree goes away.
+        if (forkPane != null) forkPane.onDestroy();
         if (downloadReceiver != null) {
             try {
                 unregisterReceiver(downloadReceiver);
@@ -693,7 +697,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
-    /** 导出分两种：整机备份（可恢复）与只给 KeiOS 的跟踪清单。 */
+    /** 导出分两种：整机备份（可恢复）与只含跟踪清单的纯列表。 */
     private void showExportSheet() {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -876,29 +880,88 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void applyImport(ImportParser.Result result) {
-        int[] counts = mergeItems(result);
-        setState("导入完成");
-        toast(getString(R.string.import_done, counts[0], counts[1], result.invalid, result.unsupported));
+        Merge.Plan plan = previewMerge(result);
+        if (plan.hasConflicts()) {
+            // 覆盖一条「与本地定义不同」的条目不是小事，先把是哪几条摆出来再让用户选。
+            Ui.choice(this,
+                    getString(R.string.import_merge_title),
+                    getString(R.string.import_merge_message, plan.changed.size(),
+                            plan.conflictNames(6)),
+                    getString(R.string.import_only_new),
+                    () -> finishImport(result, false),
+                    getString(R.string.import_overwrite, plan.changed.size()),
+                    () -> finishImport(result, true));
+            return;
+        }
+        finishImport(result, true);
     }
 
-    /** Merges parsed rows into the live list and persists; returns {added, updated}. */
-    private int[] mergeItems(ImportParser.Result result) {
+    private void finishImport(ImportParser.Result result, boolean overwrite) {
+        int[] counts = commitImport(result, overwrite);
+        setState(getString(R.string.state_done));
+        String message = getString(R.string.import_done, counts[0], counts[1],
+                result.invalid, result.unsupported);
+        if (counts[2] > 0) message += " · " + getString(R.string.import_kept, counts[2]);
+        toast(message);
+    }
+
+    /** Projects the live list and the parsed file into the pure planner, without touching anything. */
+    private Merge.Plan previewMerge(ImportParser.Result result) {
+        List<Merge.Entry> local = new ArrayList<>();
+        for (TrackedItem item : allItems) local.add(entryOf(item));
+        List<Merge.Entry> incoming = new ArrayList<>();
+        for (TrackedItem item : result.items) incoming.add(entryOf(item));
+        return Merge.plan(local, incoming);
+    }
+
+    private static Merge.Entry entryOf(TrackedItem item) {
+        return new Merge.Entry(item.id, item.displayName(), signatureOf(item));
+    }
+
+    /** Everything that defines an entry — deliberately excluding everything the last check wrote. */
+    private static String signatureOf(TrackedItem item) {
+        return item.owner + "/" + item.repo
+                + "|" + item.packageName
+                + "|" + item.appLabel
+                + "|" + item.sourceMode
+                + "|" + item.updateIntervalMode
+                + "|" + item.preferPreRelease
+                + "|" + item.checkActionsUpdates
+                + "|" + item.ignoredTag;
+    }
+
+    /**
+     * Merges parsed rows into the live list and persists.
+     *
+     * @param overwrite false keeps the local definition of every conflicting row (only new rows land)
+     * @return {added, updated, kept}
+     */
+    private int[] commitImport(ImportParser.Result result, boolean overwrite) {
         Map<String, TrackedItem> merged = new LinkedHashMap<>();
         for (TrackedItem item : allItems) {
             merged.put(item.id, item);
         }
         int added = 0;
         int updated = 0;
+        int kept = 0;
         for (TrackedItem item : result.items) {
             TrackedItem previous = merged.get(item.id);
             if (previous == null) {
                 merged.put(item.id, item);
                 added++;
-            } else {
-                carryOver(previous, item);
-                merged.put(item.id, item);
-                updated++;
+                continue;
             }
+            carryOver(previous, item);
+            if (signatureOf(previous).equals(signatureOf(item))) {
+                // Same definition: keep the local object, it is the one holding the last result.
+                continue;
+            }
+            if (!overwrite) {
+                kept++;
+                continue;
+            }
+            merged.put(item.id, item);
+            updated++;
         }
         allItems.clear();
         allItems.addAll(merged.values());
@@ -906,14 +969,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         autoMatchPackages();
         updateHeader();
         applyFilter();
-        return new int[]{added, updated};
+        return new int[]{added, updated, kept};
     }
 
     /** Whole-app restore: 设置、清单页偏好、Token 和清单一起回来。 */
     private void applyBackup(Backup.Snapshot snap) {
         String beforeMode = settings == null ? "" : settings.displayMode;
         boolean settingsRestored = Backup.applySettings(this, snap);
-        int[] counts = snap.tracked == null ? new int[]{0, 0} : mergeItems(snap.tracked);
+        Merge.Plan plan = snap.tracked == null ? null : previewMerge(snap.tracked);
+        int[] counts = snap.tracked == null ? new int[]{0, 0, 0} : commitImport(snap.tracked, true);
         settings = Settings.load(this);
         sortMode = settings.sortMode;
         orderAsc = settings.orderAsc;
@@ -921,7 +985,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         updateHeader();
         applyFilter();
         setState(settingsRestored ? getString(R.string.restore_settings_applied) : "配置已恢复");
-        toast(getString(R.string.restore_done, Backup.describe(snap), counts[0], counts[1]));
+        String message = getString(R.string.restore_done, Backup.describe(snap),
+                counts[0], counts[1]);
+        // 恢复一定覆盖，但覆盖了哪几条要说得出来，否则「怎么变了个名字」无从追。
+        if (plan != null && plan.hasConflicts()) {
+            message += " · " + getString(R.string.restore_overwrite, plan.changed.size())
+                    + "：" + plan.conflictNames(3);
+        }
+        toast(message);
         // 主题与清单页偏好都是构建时读的，改了就得重建界面；只换设置不重建会「看着没变」。
         if (settingsRestored && (!beforeMode.equals(settings.displayMode) || forkMode)) {
             main.postDelayed(new Runnable() {
@@ -1161,7 +1232,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             adapter.notifyDataSetChanged();
         }
         maybeAskNotificationPermission();
-        final KeiNotify.State notifyState = new KeiNotify.State();
+        final GUpdateNotify.State notifyState = new GUpdateNotify.State();
         notifyState.total = snapshot.size();
         notifyState.scope = perItem
                 ? getString(R.string.scope_single)
@@ -1172,10 +1243,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         // Always notify, including the on-launch check: the island is how the user knows a
         // refresh is actually running and what it found. "silent" now only mutes the toasts.
         if (perItem) {
-            KeiNotify.progress(this, notifyState);
+            GUpdateNotify.progress(this, notifyState);
             setState(getString(R.string.checking), Theme.accent);
         } else {
-            KeiNotify.progress(this, notifyState);
+            GUpdateNotify.progress(this, notifyState);
             progressView.setVisibility(View.VISIBLE);
             pullView.setVisibility(View.VISIBLE);
             pullView.setText(R.string.pull_loading);
@@ -1188,6 +1259,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         currentRun = UpdateChecker.checkAll(this, snapshot, TrackStore.token(this), settings, new UpdateChecker.Listener() {
             @Override
             public void onItemUpdated(TrackedItem item) {
+                if (gone()) return;
                 notifyState.current++;
                 if (!item.error.isEmpty()) {
                     notifyState.failed++;
@@ -1208,6 +1280,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
             @Override
             public void onFinished(int ok, int failed, boolean rateLimited, boolean cancelled) {
+                if (gone()) return;
                 checking = false;
                 currentRun = null;
                 // From here on the process may be frozen again like any other background app.
@@ -1223,11 +1296,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     long now = System.currentTimeMillis();
                     TrackStore.setLastCheckedAt(MainActivity.this, now);
                     TrackStore.addHistory(MainActivity.this, now + "|" + ok + "|" + failed, 30);
-                    setState(cancelled ? "已取消 · 完成 " + ok + "/" + snapshot.size() : "已刷新",
+                    setState(cancelled
+                                    ? getString(R.string.state_cancelled) + " · " + ok + "/" + snapshot.size()
+                                    : getString(R.string.state_done),
                             cancelled ? Theme.textSecondary : Theme.good);
                     autoMatchPackages();
                 } else {
-                    setState("已刷新 1 项", Theme.good);
+                    setState(getString(R.string.state_done) + " · 1", Theme.good);
                 }
                 updateHeader();
                 adapter.notifyDataSetChanged();
@@ -1250,7 +1325,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 if (cancelled) {
                     notifyState.current = notifyState.total;
                     recountNotifyUpdates(notifyState);
-                    KeiNotify.cancelled(MainActivity.this, notifyState);
+                    GUpdateNotify.cancelled(MainActivity.this, notifyState);
                     return;
                 }
                 recountNotifyUpdates(notifyState);
@@ -1259,9 +1334,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     postItemNotifications(snapshot);
                 }
                 if (notifyState.failed > 0 && ok == 0) {
-                    KeiNotify.failed(MainActivity.this, notifyState);
+                    GUpdateNotify.failed(MainActivity.this, notifyState);
                 } else {
-                    KeiNotify.completed(MainActivity.this, notifyState);
+                    GUpdateNotify.completed(MainActivity.this, notifyState);
                 }
             }
         });
@@ -1271,11 +1346,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * Progress notifications are throttled: with 28 entries the shade would get 28 updates in a
      * couple of seconds and the system starts dropping them.
      */
-    private void postProgress(KeiNotify.State state) {
+    private void postProgress(GUpdateNotify.State state) {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastProgressAt < 400L && state.current < state.total) return;
         lastProgressAt = now;
-        KeiNotify.progress(this, state);
+        GUpdateNotify.progress(this, state);
     }
 
     /**
@@ -1287,6 +1362,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         refreshPosted = true;
         main.postDelayed(() -> {
             refreshPosted = false;
+            if (gone()) return;
             if (adapter != null) adapter.notifyDataSetChanged();
             updateHeader();
         }, 220L);
@@ -1307,11 +1383,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
         if (updated.size() > 5) return;
         for (TrackedItem item : updated) {
-            KeiNotify.update(this, item, installedVersion(item.packageName));
+            GUpdateNotify.update(this, item, installedVersion(item.packageName));
         }
     }
 
-    private void recountNotifyUpdates(KeiNotify.State state) {
+    private void recountNotifyUpdates(GUpdateNotify.State state) {
         state.preReleaseUpdates = 0;
         state.stableUpdates = 0;
         state.failed = 0;
@@ -1343,7 +1419,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private String notifySummary() {
         if (!settings.superIsland) return "普通通知 · 超级岛未开启";
-        return "超级岛 " + (KeiNotify.canUseSuperIsland(this) ? "可用" : "不可用") + " · "
+        return "超级岛 " + (GUpdateNotify.canUseSuperIsland(this) ? "可用" : "不可用") + " · "
                 + settings.floatBehaviorLabel();
     }
 
@@ -1384,7 +1460,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         card.addView(title);
 
         TextView capability = new TextView(this);
-        capability.setText(KeiNotify.capabilitySummary(this));
+        capability.setText(GUpdateNotify.capabilitySummary(this));
         capability.setTextColor(Theme.textSecondary);
         capability.setTextSize(11.5f);
         capability.setLineSpacing(dp(2), 1f);
@@ -1392,10 +1468,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         card.addView(capability);
 
         TextView hint = new TextView(this);
-        hint.setText(KeiNotify.canUseSuperIsland(this)
+        hint.setText(GUpdateNotify.canUseSuperIsland(this)
                 ? R.string.notify_hint_ok
                 : R.string.notify_hint_fallback);
-        hint.setTextColor(KeiNotify.canUseSuperIsland(this) ? Theme.good : Theme.lime);
+        hint.setTextColor(GUpdateNotify.canUseSuperIsland(this) ? Theme.good : Theme.lime);
         hint.setTextSize(11f);
         hint.setPadding(0, dp(5), 0, 0);
         card.addView(hint);
@@ -1466,21 +1542,21 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void sendTestNotification() {
-        final KeiNotify.State state = new KeiNotify.State();
+        final GUpdateNotify.State state = new GUpdateNotify.State();
         state.total = Math.max(1, allItems.size());
         state.scope = getString(R.string.scope_all, allItems.size());
         state.scopeCompact = getString(R.string.scope_all_compact, allItems.size());
         state.current = 0;
-        KeiNotify.progress(this, state);
+        GUpdateNotify.progress(this, state);
         main.postDelayed(() -> {
             state.current = state.total;
             state.stableUpdates = 1;
             state.preReleaseUpdates = 0;
-            KeiNotify.completed(this, state);
+            GUpdateNotify.completed(this, state);
         }, 1200);
         main.postDelayed(() -> {
             state.failed = 1;
-            KeiNotify.completed(this, state);
+            GUpdateNotify.completed(this, state);
         }, 3600);
         toast(getString(R.string.notify_test_sent));
     }
@@ -1525,8 +1601,24 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         preView.setText(getString(R.string.stat_pre, preLatest, preTotal));
         failedView.setText(getString(R.string.stat_failed, failedCount));
         failedView.setAlpha(failedCount > 0 ? 1f : 0.6f);
+        paintStatPills();
 
         styleFilterBar();
+    }
+
+    /** 让当前生效的那一枚数字胶囊看起来是生效的：和筛选栏用同一套「加粗 = 选中」约定。 */
+    private void paintStatPills() {
+        paintStatPill(totalView, filterMode == FILTER_ALL);
+        paintStatPill(stableView, filterMode == FILTER_STABLE);
+        paintStatPill(preView, filterMode == FILTER_PRE);
+        paintStatPill(failedView, filterMode == FILTER_FAILED);
+    }
+
+    private void paintStatPill(TextView view, boolean on) {
+        if (view == null) return;
+        if (view.getPaint().isFakeBoldText() == on) return;
+        view.getPaint().setFakeBoldText(on);
+        view.invalidate();
     }
 
     /** 筛选中时头条数字改成「可见 / 总数」，列表变短这件事就有出处。 */
@@ -1535,6 +1627,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         int visible = adapter == null ? total : adapter.getCount();
         totalView.setText(filterMode == FILTER_ALL || total == 0
                 ? String.valueOf(total) : visible + "/" + total);
+    }
+
+    /**
+     * A result that arrives after the activity is gone must not touch the view tree. Every delayed
+     * or background hop checks this first; the platform one ("CalledFromWrongThreadException" on a
+     * dead window) is not worth risk for two lines of defence.
+     */
+    private boolean gone() {
+        return isFinishing() || isDestroyed();
     }
 
     private void setState(String text) {
@@ -1583,6 +1684,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 return !item.error.isEmpty();
             case FILTER_PRE:
                 return item.preferPreRelease;
+            case FILTER_STABLE:
+                return !item.preferPreRelease;
             default:
                 return true;
         }
@@ -1690,8 +1793,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * and the current filter is always visible without opening anything.
      */
     private void buildFilterBar() {
-        int[] modes = {FILTER_ALL, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
-        int[] labels = {R.string.seg_all, R.string.seg_update, R.string.seg_failed, R.string.seg_pre};
+        int[] modes = {FILTER_ALL, FILTER_STABLE, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
+        int[] labels = {R.string.seg_all, R.string.seg_stable, R.string.seg_update,
+                R.string.seg_failed, R.string.seg_pre};
         for (int i = 0; i < modes.length; i++) {
             final int mode = modes[i];
             TextView cell = new TextView(this);
@@ -1710,6 +1814,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         styleFilterBar();
     }
 
+    /** 胶囊点击：同一枚再点一次就回到「全部」，和 Fork 页的统计胶囊同一套手感。 */
+    private void toggleFilter(int mode) {
+        setFilter(filterMode == mode ? FILTER_ALL : mode, true);
+    }
+
     private void setFilter(int mode, boolean notify) {
         if (filterMode == mode) return;
         filterMode = mode;
@@ -1721,7 +1830,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void styleFilterBar() {
-        int[] modes = {FILTER_ALL, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
+        int[] modes = {FILTER_ALL, FILTER_STABLE, FILTER_UPDATE, FILTER_FAILED, FILTER_PRE};
         for (int i = 0; i < filterCells.length; i++) {
             TextView cell = filterCells[i];
             if (cell == null) continue;

@@ -449,7 +449,7 @@ final class UpdateChecker {
             if (accept == null || accept.isEmpty() || !accept.contains("atom")) {
                 connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
             }
-            connection.setRequestProperty("User-Agent", "KeiUpdate/1.0 (Android)");
+            connection.setRequestProperty("User-Agent", "G-Update/1.0 (Android)");
             if (etag != null && !etag.isEmpty()) {
                 connection.setRequestProperty("If-None-Match", etag);
             }

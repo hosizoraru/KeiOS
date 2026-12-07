@@ -117,6 +117,11 @@ final class ForkPane {
     private String actionMsg = "";
     private String lastError = "";
 
+    /** Set once the page is gone for good; every worker → UI hop checks it before touching views. */
+    private volatile boolean destroyed;
+    /** Bumped by each new run and by the watchdog, so a superseded run cannot write its result. */
+    private int runGen;
+
     ForkPane(MainActivity activity) {
         this.act = activity;
         this.main = activity;
@@ -180,6 +185,7 @@ final class ForkPane {
 
         // 右下角独立的一键更新：和菜单里那条同一个动作，但不用翻菜单。
         fab = pill("一键更新", true, this::updateAll);
+        fab.setContentDescription("一键快进所有落后的 fork");
         fab.setTextSize(13f);
         fab.setPadding(dp(18), dp(11), dp(18), dp(11));
         fab.setElevation(dp(6));
@@ -201,6 +207,24 @@ final class ForkPane {
     /** 供顶栏统一的刷新按钮调用。 */
     void refreshNow() {
         refreshAll();
+    }
+
+    /**
+     * Every worker → UI hop goes through here. A finished page must never be touched again: the old
+     * code posted straight to the activity, so a run that outlived the page still called
+     * {@code render()} on a dead view tree (and occasionally on a rebuilt one).
+     */
+    private void ui(Runnable action) {
+        act.runOnUiThread(() -> {
+            if (destroyed || act.isFinishing() || act.isDestroyed()) return;
+            action.run();
+        });
+    }
+
+    /** Called from {@code MainActivity.onDestroy()}; makes every in-flight run drop its result. */
+    void onDestroy() {
+        destroyed = true;
+        runGen++;
     }
 
     /**
@@ -257,6 +281,8 @@ final class ForkPane {
         busy = false;
         busySince = 0;
         busyRepo = "";
+        // 旧线程可能还活着，代号一加，它回来时写不进任何东西。
+        runGen++;
         actionMsg = "上次检测被系统打断，重新跑一次";
         ForkNotify.cancel(act);
         Crash.note(act, "fork run watchdog reset");
@@ -291,14 +317,18 @@ final class ForkPane {
         TextView title = line(act.getString(R.string.title), 24, Theme.textPrimary, true);
         row.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(circleButton(R.drawable.ic_refresh, this::refreshAll));
-        row.addView(circleButton(R.drawable.ic_more, this::showMenu));
+        row.addView(circleButton(R.drawable.ic_refresh, act.getString(R.string.refresh),
+                this::refreshAll));
+        row.addView(circleButton(R.drawable.ic_more, act.getString(R.string.menu),
+                this::showMenu));
         return row;
     }
 
-    private View circleButton(int icon, final Runnable click) {
+    private View circleButton(int icon, String label, final Runnable click) {
         ImageView view = new ImageView(act);
         view.setImageResource(icon);
+        // 程序造的按钮没有 XML 里的 contentDescription，读屏软件会把它们念成「图像」。
+        view.setContentDescription(label);
         view.setBackgroundResource(R.drawable.bg_float);
         view.setPadding(dp(9), dp(9), dp(9), dp(9));
         view.setColorFilter(Theme.iconTint);
@@ -654,11 +684,18 @@ final class ForkPane {
         top.addView(tag, tagParams);
 
         top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
-        top.addView(softPill(accountAgo()));
+        String account = accountText();
+        if (account.length() > 0) {
+            top.addView(softPill(account));
+        }
+        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (account.length() > 0) timeParams.leftMargin = dp(6);
+        top.addView(softPill(agoText()), timeParams);
         LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stateParams.leftMargin = dp(6);
-        top.addView(statePill(total), stateParams);
+        top.addView(statusPill(), stateParams);
         card.addView(top);
 
         LinearLayout stats = new LinearLayout(act);
@@ -754,6 +791,7 @@ final class ForkPane {
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
         view.setTextColor(color);
+        view.setContentDescription(label + " " + value + "，点按只显示这一类");
         view.setBackground(round(withAlpha(color, on ? 0x26 : 0x0F), 10,
                 withAlpha(color, on ? 0x66 : 0x26)));
         view.setOnClickListener(v -> {
@@ -763,9 +801,8 @@ final class ForkPane {
         return view;
     }
 
-    private String accountAgo() {
-        String when = agoText();
-        return login.length() > 0 ? "@" + login + " · " + when : when;
+    private String accountText() {
+        return login.length() > 0 ? "@" + login : "";
     }
 
     private TextView softPill(String text) {
@@ -775,31 +812,33 @@ final class ForkPane {
         return view;
     }
 
-    private TextView statePill(int total) {
-        TextView view;
-        if (busy) {
-            view = line("刷新中…", 10.5f, Theme.accent, false);
-            view.setBackgroundResource(R.drawable.bg_tag);
-        } else if (total > 0) {
-            view = line("已刷新", 10.5f, Theme.good, false);
-            view.setBackgroundResource(R.drawable.bg_chip_green);
-        } else {
-            view = line("刷新", 10.5f, Theme.accent, false);
-            view.setBackgroundResource(R.drawable.bg_tag);
-        }
+    /**
+     * 状态胶囊：和「软件更新」页同一个词表 —— 空闲 / 刷新中… / 已刷新。
+     * 以前这里写「刷新」（看着像按钮，点下去确实也是刷新），而加载中写「刷新中…」、
+     * 加载完写「已刷新」，同一件事在另一页叫「空闲 / 正在检测…」，两页对不上。
+     */
+    private TextView statePill(String label, int color, int background) {
+        TextView view = line(label, 10.5f, color, false);
+        view.setBackgroundResource(background);
         view.setPadding(dp(9), dp(3), dp(9), dp(3));
-        view.setOnClickListener(v -> refreshAll());
         return view;
     }
 
+    private View statusPill() {
+        if (busy) {
+            return statePill(act.getString(R.string.checking), Theme.accent, R.drawable.bg_tag);
+        }
+        if (lastAt > 0) {
+            return statePill(act.getString(R.string.state_done), Theme.good,
+                    R.drawable.bg_chip_green);
+        }
+        return statePill(act.getString(R.string.state_idle), Theme.textSecondary,
+                R.drawable.bg_tag);
+    }
+
+    /** 时间胶囊：和「软件更新」页同一套措辞，不再自己算一遍。 */
     private String agoText() {
-        if (lastAt <= 0) return "还没刷新";
-        long minutes = Math.max(0, (System.currentTimeMillis() - lastAt) / 60000L);
-        if (minutes < 1) return "刚刚";
-        if (minutes < 60) return minutes + " 分钟前";
-        long hours = minutes / 60;
-        if (hours < 24) return hours + " 小时前";
-        return hours / 24 + " 天前";
+        return lastAt <= 0 ? act.getString(R.string.never_checked) : Format.relative(lastAt);
     }
 
     private View statPill(String label, int value, int color, final int index) {
@@ -814,6 +853,7 @@ final class ForkPane {
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
         view.setTextColor(color);
+        view.setContentDescription(label + " " + value + "，点按只显示这一类");
         view.setBackground(round(withAlpha(color, on ? 0x26 : 0x0F), 10,
                 withAlpha(color, on ? 0x66 : 0x26)));
         view.setOnClickListener(v -> {
@@ -1076,7 +1116,7 @@ final class ForkPane {
             }
             final String raw = body;
             final String error = lastError;
-            act.runOnUiThread(() -> {
+            ui(() -> {
                 targetsLoading = false;
                 targetsRaw = raw;
                 targetsErr = raw == null
@@ -1131,6 +1171,7 @@ final class ForkPane {
         actionMsg = "";
         lastError = "";
         busySince = System.currentTimeMillis();
+        final int gen = ++runGen;
         setHint("正在读取账号…", Theme.textSecondary);
         render();
         // 前台服务保命：切到后台会被系统冻住，socket 停摆，这一跑就卡在半路。
@@ -1188,11 +1229,13 @@ final class ForkPane {
 
                 int index = 0;
                 for (JSONObject repo : todo) {
+                    // A newer run (or the page being torn down) makes this loop pointless work.
+                    if (gen != runGen) return;
                     index++;
                     final int current = index;
                     final int total = todo.size();
                     final String full = repo.optString("full_name");
-                    act.runOnUiThread(() -> {
+                    ui(() -> {
                         setHint("正在对比 " + current + "/" + total + "：" + full,
                                 Theme.textSecondary);
                         ForkNotify.progress(act, current, total, aheadCount(),
@@ -1208,7 +1251,8 @@ final class ForkPane {
             }
 
             final String error = failure;
-            act.runOnUiThread(() -> {
+            if (gen != runGen) return;
+            ui(() -> {
                 busy = false;
                 busySince = 0;
                 CheckService.stop(act);
@@ -1295,7 +1339,7 @@ final class ForkPane {
                 message = "更新失败：" + apiError(error);
             }
             final String result = message;
-            act.runOnUiThread(() -> {
+            ui(() -> {
                 busy = false;
                 busySince = 0;
                 CheckService.stop(act);
@@ -1340,7 +1384,7 @@ final class ForkPane {
                 done++;
                 final String full = repo.optString("full_name");
                 final int current = done;
-                act.runOnUiThread(() -> setHint("快进 " + current + "/" + list.size() + "：" + full,
+                ui(() -> setHint("快进 " + current + "/" + list.size() + "：" + full,
                         Theme.textSecondary));
                 try {
                     JSONObject body = new JSONObject();
@@ -1356,7 +1400,7 @@ final class ForkPane {
                 }
             }
             final int success = ok, failed = fail;
-            act.runOnUiThread(() -> {
+            ui(() -> {
                 busy = false;
                 busySince = 0;
                 CheckService.stop(act);
@@ -1405,13 +1449,13 @@ final class ForkPane {
                         + "，流水线跑完在对应 fork 的 Release 里";
                 final String runUrl = waitRun(workflow);
                 if (runUrl.length() > 0) {
-                    act.runOnUiThread(() -> open(runUrl));
+                    ui(() -> open(runUrl));
                 }
             } catch (Throwable error) {
                 message = "派发失败：" + apiError(error);
             }
             final String result = message;
-            act.runOnUiThread(() -> {
+            ui(() -> {
                 busy = false;
                 busySince = 0;
                 CheckService.stop(act);

@@ -17,8 +17,8 @@ import java.util.Set;
 
 /**
  * Whole-app backup: settings, the tracked list, the 清单 page preferences and the GitHub token in
- * one self-describing file. The tracked part is still the KeiOS v4 payload, so the same file can be
- * handed to KeiOS without conversion — but KeiOS will only read the items, which is expected.
+ * one self-describing file. The tracked block keeps the same {@code gupdate.github.tracked/v4}
+ * payload the plain export writes, so a backup file degrades gracefully into a list import.
  *
  * <p>Nothing here touches the file system; the caller owns the write/read of the document.
  */
@@ -27,7 +27,6 @@ final class Backup {
     static final String FORMAT = "gupdate.backup/v1";
     static final int SCHEMA = 1;
 
-    private static final String PREFS_APP = "kei_update";
     private static final String PREFS_PANE = "fork_pane";
     private static final String KEY_SETTINGS = "settings_v2";
     private static final String KEY_TOKEN = "token";
@@ -60,7 +59,7 @@ final class Backup {
 
     static String build(Context context, List<TrackedItem> items, Map<String, String> localTypes)
             throws Exception {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE);
+        SharedPreferences prefs = Prefs.app(context);
         SharedPreferences pane = context.getSharedPreferences(PREFS_PANE, Context.MODE_PRIVATE);
 
         JSONObject root = new JSONObject();
@@ -123,7 +122,7 @@ final class Backup {
     static boolean applySettings(Context context, Snapshot snap) {
         boolean restored = false;
         if (snap.settingsJson != null && !snap.settingsJson.isEmpty()) {
-            context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
+            Prefs.app(context)
                     .edit().putString(KEY_SETTINGS, snap.settingsJson).apply();
             restored = true;
         }

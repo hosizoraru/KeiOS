@@ -18,6 +18,7 @@ public final class Tests {
         versions();
         classifier();
         links();
+        merges();
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         if (failed > 0) System.exit(1);
     }
@@ -171,6 +172,41 @@ public final class Tests {
         check("classify(" + repo + ") → " + candidate.qualityLabel()
                         + (candidate.reason.isEmpty() ? "" : " · " + candidate.reason),
                 candidate.quality == wanted);
+    }
+
+    // ---------------------------------------------------------------- merge
+
+    /**
+     * The import used to answer "更新了 5 项" without saying which five definitions it replaced.
+     * These cases pin down the three outcomes the confirm sheet is built on.
+     */
+    private static void merges() {
+        Merge.Entry localA = new Merge.Entry("a/b|pkg.a", "A", "sig1");
+        Merge.Entry localB = new Merge.Entry("c/d|pkg.b", "B", "sig2");
+        Merge.Entry newC = new Merge.Entry("e/f|pkg.c", "C", "sig3");
+        Merge.Entry sameA = new Merge.Entry("a/b|pkg.a", "A", "sig1");
+        Merge.Entry changedB = new Merge.Entry("c/d|pkg.b", "B 改了名", "sig2-changed");
+
+        Merge.Plan plan = Merge.plan(
+                Arrays.asList(localA, localB),
+                Arrays.asList(sameA, changedB, newC));
+        check("合并：新增 1 条", plan.added.size() == 1 && plan.added.get(0).label.equals("C"));
+        check("合并：只有定义不同的那条算冲突",
+                plan.changed.size() == 1 && plan.changed.get(0).label.equals("B 改了名"));
+        check("合并：内容相同的不算冲突", plan.identical == 1);
+        check("合并：counts 三个数字都报出来", plan.counts().equals("新增 1 · 覆盖 1 · 未变 1"));
+        check("合并：冲突名单点到名字", plan.conflictNames(6).equals("B 改了名"));
+
+        Merge.Plan quiet = Merge.plan(Arrays.asList(localA), Arrays.asList(sameA, newC));
+        check("合并：没有冲突时不弹确认", !quiet.hasConflicts() && quiet.added.size() == 1);
+
+        Merge.Plan capped = Merge.plan(Arrays.asList(localA, localB), Arrays.asList(
+                new Merge.Entry("a/b|pkg.a", "A", "x"), new Merge.Entry("c/d|pkg.b", "B", "y")));
+        check("合并：列表超过上限时给总数", capped.conflictNames(1).equals("A 等 2 条"));
+
+        Merge.Plan emptyKey = Merge.plan(Arrays.asList(localA),
+                Arrays.asList(new Merge.Entry("", "坏行", "sig")));
+        check("合并：没有 id 的行直接丢掉", emptyKey.added.isEmpty());
     }
 
     // ---------------------------------------------------------------- harness

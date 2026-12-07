@@ -14,8 +14,10 @@
     <string name="sort_filter">排序与筛选</string>
     <string name="search_hint">搜索名称、包名或仓库</string>
     <string name="open_release">打开 Release 页面 ›</string>
-    <string name="empty">还没有跟踪项\n右下角按钮导入 KeiOS 导出的 json</string>
-    <string name="checking">正在检测…</string>
+    <string name="empty">还没有跟踪项\n点上面的「导入」读一份 json 清单</string>
+    <string name="checking">刷新中…</string>
+    <string name="state_done">已刷新</string>
+    <string name="state_cancelled">已取消</string>
     <string name="token_hint">GitHub Token（留空则每小时 60 次）</string>
     <string name="token_title">访问令牌</string>
     <string name="ok">确定</string>
@@ -37,6 +39,13 @@
     <string name="remove_message">从列表里移除 %1$s？</string>
     <string name="import_failed">导入失败：%1$s</string>
     <string name="import_done">导入 %1$d 项，更新 %2$d 项，忽略 %3$d 项，跳过 %4$d 项非 GitHub 源</string>
+    <string name="import_merge_title">清单有冲突</string>
+    <string name="import_merge_message">文件里有 %1$d 条与本地不同，覆盖会用文件里的定义替换本地这一条（检测结果仍然保留）：\n\n%2$s</string>
+    <string name="import_merge_no_change">文件里有 %1$d 条与本地不同，全部相同 %2$d 条的检测结果会保留。</string>
+    <string name="import_only_new">只新增</string>
+    <string name="import_overwrite">覆盖 %1$d 条</string>
+    <string name="restore_overwrite">覆盖 %1$d 条</string>
+    <string name="import_kept">保留本地 %1$d 条</string>
     <string name="check_done">检测完成：成功 %1$d，失败 %2$d</string>
     <string name="need_token">触发了 GitHub 限流，请到设置里填一个 token</string>
     <string name="menu_open_repo">打开仓库主页</string>
@@ -53,6 +62,7 @@
     <string name="seg_all">全部</string>
     <string name="seg_update">有更新</string>
     <string name="seg_failed">失败</string>
+    <string name="seg_stable">稳定</string>
     <string name="seg_pre">预发</string>
     <string name="filter_update">仅看有更新</string>
     <string name="filter_failed">仅看失败</string>
@@ -67,7 +77,7 @@
     <string name="export_backup">完整备份</string>
     <string name="export_backup_hint">设置、清单、清单页偏好、Token</string>
     <string name="export_tracks">只导出清单</string>
-    <string name="export_tracks_hint">KeiOS 兼容，不含本机设置</string>
+    <string name="export_tracks_hint">只含跟踪清单，不含本机设置</string>
     <string name="export_backup_done">已备份 %1$d 项，含设置与清单页偏好</string>
     <string name="restore_done">已恢复 %1$s：清单新增 %2$d 项、更新 %3$d 项</string>
     <string name="restore_settings_applied">设置已按备份覆盖</string>

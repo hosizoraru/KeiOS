@@ -360,12 +360,6 @@
             android:paddingBottom="108dp"
             android:scrollbars="none" />
 
-        <View
-            android:id="@+id/fade"
-            android:layout_width="match_parent"
-            android:layout_height="22dp"
-            android:layout_gravity="bottom" />
-
         <LinearLayout
             android:id="@+id/emptyState"
             android:layout_width="wrap_content"

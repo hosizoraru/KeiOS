@@ -10,7 +10,6 @@ import java.util.List;
 
 final class TrackStore {
 
-    private static final String PREFS = "kei_update";
     private static final String KEY_ITEMS = "items";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_LAST_CHECK = "last_check";
@@ -20,7 +19,7 @@ final class TrackStore {
     }
 
     private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return Prefs.app(context);
     }
 
     static List<TrackedItem> load(Context context) {

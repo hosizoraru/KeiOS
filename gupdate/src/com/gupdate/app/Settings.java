@@ -8,7 +8,6 @@ import org.json.JSONObject;
 /** Persisted user preferences for the check pipeline and the list presentation. */
 final class Settings {
 
-    private static final String PREFS = "kei_update";
     private static final String KEY = "settings_v2";
 
     boolean prereleaseAll = true;
@@ -117,6 +116,6 @@ final class Settings {
     }
 
     private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return Prefs.app(context);
     }
 }

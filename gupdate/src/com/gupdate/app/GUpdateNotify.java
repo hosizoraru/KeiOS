@@ -18,13 +18,11 @@ import org.json.JSONObject;
 import java.lang.reflect.Method;
 
 /**
- * Mirrors KeiOS's GitHub refresh notification: one fixed id, one channel, four terminal states,
- * and — on HyperOS with the Focus protocol — the Super Island payload.
- *
- * <p>Channel id, notification id, colors and copy all follow the original
- * {@code GitHubRefreshNotificationHelper} so the two apps read the same on the status bar.
+ * One fixed notification id, one channel, four terminal states, and — on HyperOS with the Focus
+ * protocol — the Super Island payload. The id/colour copy is inherited from the KeiOS shell this
+ * app was carved out of; it is kept only so an in-place upgrade does not leave an orphan channel.
  */
-final class KeiNotify {
+final class GUpdateNotify {
 
     private static final int FIRST_ITEM_ID = 40001;
 
@@ -42,7 +40,7 @@ final class KeiNotify {
     private static final String COLOR_TRACK = "#334155";
     private static final String MI_BUSINESS = "gupdate";
 
-    private KeiNotify() {
+    private GUpdateNotify() {
     }
 
     /** Snapshot of one refresh, shaped like the original RefreshState. */
@@ -296,7 +294,7 @@ final class KeiNotify {
     }
 
     private static PendingIntent dismissIntent(Context context) {
-        Intent intent = new Intent(context, KeiNotifyReceiver.class);
+        Intent intent = new Intent(context, GUpdateNotifyReceiver.class);
         intent.setAction(ACTION_DISMISS);
         return PendingIntent.getBroadcast(context, 1, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

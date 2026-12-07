@@ -10,10 +10,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Reads the tracking payload exported by KeiOS ("keios.github.tracked/v4", also tolerates v1-v3,
- * a bare array, {@code trackedItems}, and a {@code payload} wrapper).
+ * Reads a tracked-list payload: ours ("gupdate.github.tracked/v4"), the KeiOS v1-v4 files this app
+ * still accepts, a bare array, {@code trackedItems}, or a {@code payload} wrapper. The format string
+ * is reported but never validated, so a future schema bump cannot lock an old file out.
  *
- * <p>KeiOS writes the same values in both a flat form and a nested {@code source}/{@code settings}
+ * <p>Both writers emit the same values in a flat form and a nested {@code source}/{@code settings}
  * form; either is accepted here. Entries whose repo cannot be resolved are dropped and counted.
  */
 final class ImportParser {
@@ -56,7 +57,7 @@ final class ImportParser {
             }
             if (array == null) {
                 throw new IllegalArgumentException(
-                        format.isEmpty() ? "没有 items 字段，可能不是 KeiOS 跟踪配置" : "格式 " + format + " 里没有 items");
+                        format.isEmpty() ? "没有 items 字段，可能不是跟踪清单" : "格式 " + format + " 里没有 items");
             }
         }
 
@@ -81,7 +82,7 @@ final class ImportParser {
                 continue;
             }
             if (merged.containsKey(item.id)) {
-                // KeiOS keeps the first occurrence of an id; later copies only bump the counter.
+                // The format keeps the first occurrence of an id; later copies only bump the counter.
                 result.duplicates++;
                 continue;
             }

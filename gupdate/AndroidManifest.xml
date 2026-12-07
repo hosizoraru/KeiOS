@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="com.gupdate.app"
-    android:versionCode="54"
-    android:versionName="1.13.12">
+    android:versionCode="55"
+    android:versionName="1.13.13">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -43,7 +43,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- 直接“打开”KeiOS 导出的 json 文件 -->
+            <!-- 直接“打开”外部导出的 json 清单（兼容 KeiOS 导出） -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -84,7 +84,7 @@
             android:windowSoftInputMode="adjustResize" />
 
         <receiver
-            android:name=".KeiNotifyReceiver"
+            android:name=".GUpdateNotifyReceiver"
             android:exported="false" />
 
         <receiver

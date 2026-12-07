@@ -33,7 +33,7 @@ final class Perm {
     static boolean channel(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return false;
-        NotificationChannel channel = manager.getNotificationChannel(KeiNotify.CHANNEL_ID);
+        NotificationChannel channel = manager.getNotificationChannel(GUpdateNotify.CHANNEL_ID);
         return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
@@ -83,7 +83,7 @@ final class Perm {
     static void openChannelSettings(Context context) {
         Intent intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
         intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
-        intent.putExtra(Settings.EXTRA_CHANNEL_ID, KeiNotify.CHANNEL_ID);
+        intent.putExtra(Settings.EXTRA_CHANNEL_ID, GUpdateNotify.CHANNEL_ID);
         launch(context, intent);
     }
 

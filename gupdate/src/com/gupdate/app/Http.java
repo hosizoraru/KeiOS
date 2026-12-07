@@ -31,7 +31,7 @@ final class Http {
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(60000);
         connection.setRequestProperty("Accept", "application/octet-stream");
-        connection.setRequestProperty("User-Agent", "KeiUpdate");
+        connection.setRequestProperty("User-Agent", "G-Update");
         if (token != null && !token.isEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer " + token.trim());
         }
@@ -77,7 +77,7 @@ final class Http {
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
         connection.setRequestProperty("Accept", accept);
-        connection.setRequestProperty("User-Agent", "KeiUpdate");
+        connection.setRequestProperty("User-Agent", "G-Update");
         if (token != null && !token.isEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer " + token.trim());
         }

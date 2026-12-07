@@ -10,8 +10,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Writes the payload KeiOS itself produces ("keios.github.tracked/v4"), field for field, so a file
- * exported here can be imported by the original app and vice versa.
+ * Writes the tracked-list payload as "gupdate.github.tracked/v4". The field layout is unchanged
+ * from the KeiOS v4 payload this app grew out of — only the format banner and the file name are
+ * ours now — so files exported by either side still import cleanly into the other.
  */
 final class Exporter {
 
@@ -74,7 +75,7 @@ final class Exporter {
         features.put("webDavMergeCompatible", true);
 
         JSONObject root = new JSONObject();
-        root.put("format", "keios.github.tracked/v4");
+        root.put("format", "gupdate.github.tracked/v4");
         root.put("schemaVersion", 4);
         root.put("schemaFeatures", features);
         root.put("exportedAtMillis", System.currentTimeMillis());
@@ -86,7 +87,7 @@ final class Exporter {
     }
 
     static String fileName() {
-        return fileName("keios-github-tracks-");
+        return fileName("gupdate-tracks-");
     }
 
     static String fileName(String prefix) {

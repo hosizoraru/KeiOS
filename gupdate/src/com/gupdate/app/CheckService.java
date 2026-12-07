@@ -76,10 +76,10 @@ public final class CheckService extends Service {
         String label = intent == null ? "" : intent.getStringExtra(EXTRA_LABEL);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, label, total),
+                startForeground(NOTIFICATION_ID, GUpdateNotify.busy(this, label, total),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
-                startForeground(NOTIFICATION_ID, KeiNotify.busy(this, label, total));
+                startForeground(NOTIFICATION_ID, GUpdateNotify.busy(this, label, total));
             }
         } catch (Exception error) {
             Crash.note(this, "前台通知失败：" + error);
