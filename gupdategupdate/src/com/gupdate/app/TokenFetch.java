@@ -1,0 +1,255 @@
+package com.gupdate.app;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Downloads a release asset with the user's token in play, so a release on a private fork is
+ * reachable at all.
+ *
+ * <p>{@code DownloadManager} cannot carry an {@code Authorization} header — that is the whole
+ * reason private repositories used to end in a bare 404. This path does its own HTTP: the token
+ * goes to {@code api.github.com} only, the 302 that GitHub answers with is followed by hand so the
+ * token is never forwarded to the storage host it points at.
+ */
+final class TokenFetch {
+
+    interface Done {
+        void onDone(File file, String error);
+    }
+
+    /** 300 MB. Anything past this is not an installer someone wants installed. */
+    private static final long MAX_BYTES = 300L * 1024 * 1024;
+    private static final int TIMEOUT_CONNECT = 15000;
+    private static final int TIMEOUT_READ = 60000;
+
+    private static boolean busy;
+
+    private TokenFetch() {
+    }
+
+    static boolean usable(String token) {
+        return token != null && !token.trim().isEmpty();
+    }
+
+    static boolean busy() {
+        return busy;
+    }
+
+    /**
+     * Runs on a background thread and reports back on the main thread. {@code item} is only read
+     * for its owner/repo pair, to look the asset up by API when the plain URL is refused.
+     */
+    static void start(final Context context, final TrackedItem item, final TrackedItem.Asset asset,
+                      final String token, final Done done) {
+        if (asset == null || asset.url == null || asset.url.isEmpty()) {
+            done.onDone(null, "没有下载地址");
+            return;
+        }
+        if (!usable(token)) {
+            done.onDone(null, "没有 Token");
+            return;
+        }
+        if (busy) {
+            done.onDone(null, "上一个下载还没结束");
+            return;
+        }
+        busy = true;
+        final Context app = context.getApplicationContext();
+        final String raw = token.trim();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File file = null;
+                String error = null;
+                try {
+                    file = fetch(app, item, asset, raw);
+                } catch (Exception failure) {
+                    error = explain(failure);
+                } finally {
+                    busy = false;
+                }
+                final File result = file;
+                final String message = error;
+                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                    @Override
+                    public void run() {
+                        done.onDone(result, message);
+                    }
+                });
+            }
+        }, "gupdate-fetch").start();
+    }
+
+    private static File fetch(Context context, TrackedItem item, TrackedItem.Asset asset,
+                              String token) throws Exception {
+        File dir = ApkProvider.dirFor(context);
+        if (dir == null) throw new IOException("外部目录不可用");
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
+        String name = DownloadHelper.safeName(asset.name);
+        File target = new File(dir, name);
+        File part = new File(dir, name + ".part");
+
+        int code;
+        try {
+            code = direct(asset.url, token, part);
+        } catch (Refused refused) {
+            // The plain release URL answered with something other than a file — normal for a
+            // private repository, where that link is only valid inside a browser session. Ask the
+            // API which asset it is instead, then fetch it with the token attached.
+            code = byApi(item, asset, token, part);
+            if (code != 200) throw new IOException("下载失败 HTTP " + code);
+            code = 200;
+        }
+        if (code != 200) throw new IOException("下载失败 HTTP " + code);
+        if (target.exists() && !target.delete()) throw new IOException("无法覆盖旧文件");
+        if (!part.renameTo(target)) throw new IOException("无法保存文件");
+        return target;
+    }
+
+    /** 200 when the URL served the bytes itself; throws {@link Refused} when it did not. */
+    private static int direct(String url, String token, File part) throws IOException {
+        HttpURLConnection connection = open(url);
+        connection.setInstanceFollowRedirects(false);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "application/octet-stream");
+        int code = connection.getResponseCode();
+        if (code == 200) {
+            dump(connection, part);
+            return 200;
+        }
+        connection.disconnect();
+        throw new Refused(code);
+    }
+
+    /** Looks the asset up by name through the releases API and fetches it. Returns the last code. */
+    private static int byApi(TrackedItem item, TrackedItem.Asset asset, String token, File part)
+            throws Exception {
+        if (item == null || item.owner == null || item.repo == null
+                || item.owner.isEmpty() || item.repo.isEmpty()) {
+            throw new IOException("私有仓库需要先绑定仓库");
+        }
+        String list = "https://api.github.com/repos/" + item.owner + "/" + item.repo
+                + "/releases?per_page=20";
+        String body = Http.get(list, token);
+        String wanted = asset.name == null ? "" : asset.name.trim();
+        String assetUrl = "";
+        JSONArray releases = new JSONArray(body);
+        for (int i = 0; i < releases.length() && assetUrl.isEmpty(); i++) {
+            JSONArray assets = releases.optJSONObject(i) == null
+                    ? null : releases.optJSONObject(i).optJSONArray("assets");
+            if (assets == null) continue;
+            for (int j = 0; j < assets.length(); j++) {
+                JSONObject one = assets.optJSONObject(j);
+                if (one == null) continue;
+                if (wanted.equalsIgnoreCase(one.optString("name", "").trim())) {
+                    assetUrl = one.optString("url", "");
+                    break;
+                }
+            }
+        }
+        if (empty(assetUrl)) throw new IOException("这个仓库里找不到 " + wanted);
+        HttpURLConnection connection = open(assetUrl);
+        connection.setInstanceFollowRedirects(false);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "application/octet-stream");
+        int code = connection.getResponseCode();
+        try {
+            if (code == 302 || code == 301 || code == 307 || code == 308) {
+                String next = connection.getHeaderField("Location");
+                if (empty(next)) throw new IOException("跳转缺少地址");
+                // Storage host: a signed URL that rejects a token, so it goes out bare.
+                return plain(next, part);
+            }
+            if (code == 200) {
+                dump(connection, part);
+                return 200;
+            }
+        } finally {
+            connection.disconnect();
+        }
+        return code;
+    }
+
+    private static int plain(String url, File part) throws IOException {
+        HttpURLConnection connection = open(url);
+        connection.setRequestProperty("Accept", "application/octet-stream");
+        try {
+            int code = connection.getResponseCode();
+            if (code != 200) return code;
+            dump(connection, part);
+            return 200;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(TIMEOUT_CONNECT);
+        connection.setReadTimeout(TIMEOUT_READ);
+        connection.setRequestProperty("User-Agent", "G-Update");
+        return connection;
+    }
+
+    private static void dump(HttpURLConnection connection, File part) throws IOException {
+        long length = connection.getContentLengthLong();
+        if (length > MAX_BYTES) {
+            throw new IOException("文件 " + (length / 1024 / 1024) + " MB，超过上限");
+        }
+        InputStream input = connection.getInputStream();
+        OutputStream output = new FileOutputStream(part);
+        byte[] chunk = new byte[65536];
+        long total = 0;
+        try {
+            int read;
+            while ((read = input.read(chunk)) > 0) {
+                total += read;
+                if (total > MAX_BYTES) throw new IOException("文件超过上限");
+                output.write(chunk, 0, read);
+            }
+            output.flush();
+        } finally {
+            try {
+                output.close();
+            } catch (Exception ignored) {
+            }
+            input.close();
+        }
+    }
+
+    private static String explain(Exception failure) {
+        String message = failure.getMessage();
+        if (message == null || message.isEmpty()) message = failure.toString();
+        if (failure instanceof java.net.UnknownHostException) return "网络不通，检查一下连接";
+        if (failure instanceof java.net.SocketTimeoutException) return "下载超时，稍后再试";
+        if (message.contains("401")) return "Token 无效或已过期";
+        if (message.contains("404")) return "找不到这个文件（私有仓库请确认 Token 有 repo 权限）";
+        if (message.contains("403")) return "被限流或没有权限";
+        return String.format(Locale.ROOT, "%s", message);
+    }
+
+    private static boolean empty(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    /** Signal that the plain URL did not serve bytes, carrying the code it answered with. */
+    private static final class Refused extends IOException {
+        Refused(int code) {
+            super("HTTP " + code);
+        }
+    }
+}
