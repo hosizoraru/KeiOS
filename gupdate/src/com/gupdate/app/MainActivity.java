@@ -2909,44 +2909,26 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private void addToggle(LinearLayout parent, int titleRes, int descRes, boolean value,
                            final BoolSink sink) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), dp(12), dp(4), dp(12));
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText(titleRes);
-        title.setTextColor(Theme.textPrimary);
-        title.setTextSize(15f);
-        texts.addView(title);
-        TextView desc = new TextView(this);
-        desc.setText(descRes);
-        desc.setTextColor(Theme.textSecondary);
-        desc.setTextSize(11.5f);
-        desc.setLineSpacing(dp(2), 1f);
-        desc.setPadding(0, dp(3), 0, 0);
-        texts.addView(desc);
-        row.addView(texts, weightParams());
-
-        Switch toggle = new Switch(this);
-        toggle.setChecked(value);
-        toggle.setOnCheckedChangeListener((button, checked) -> {
-            sink.set(checked);
-            settings.save(this);
-        });
-        row.addView(toggle, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        parent.addView(row);
+        addToggleRow(parent, titleRes, getText(descRes), value, sink);
     }
 
     private void addToggleText(LinearLayout parent, int titleRes, CharSequence descText,
                                boolean value, final BoolSink sink) {
+        addToggleRow(parent, titleRes, descText, value, sink);
+    }
+
+    /**
+     * 一行开关：点标题、点说明、点右侧留白都切同一个开关，不再只有那枚小滑钮能按。
+     * 开关自己仍是独立控件——它吃掉的点击不会再冒泡成第二次切换。
+     */
+    private void addToggleRow(LinearLayout parent, int titleRes, CharSequence descText,
+                              boolean value, final BoolSink sink) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), dp(12), dp(4), dp(12));
+        // 左右留出 8dp 让水波纹有地方扩散，上下 >=48dp 保证点得到
+        row.setPadding(dp(8), dp(12), dp(8), dp(12));
+        row.setMinimumHeight(dp(48));
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -2964,7 +2946,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         texts.addView(desc);
         row.addView(texts, weightParams());
 
-        Switch toggle = new Switch(this);
+        final Switch toggle = new Switch(this);
         toggle.setChecked(value);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             sink.set(checked);
@@ -2972,6 +2954,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         });
         row.addView(toggle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        GradientDrawable rowShape = new GradientDrawable();
+        rowShape.setColor(0x00000000);
+        rowShape.setCornerRadius(dp(12));
+        row.setBackground(Ui.ripple(this, rowShape, 12));
+        row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
         parent.addView(row);
     }
 
