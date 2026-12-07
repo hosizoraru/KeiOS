@@ -149,13 +149,14 @@ final class ForkPane {
 
         root.addView(header());
 
-        // 下拉刷新的提示条：平时不占位置，手指往下拉时才出现。
+        // 下拉刷新的提示条。它必须浮在内容之上、不参与排版：一旦塞进这条竖着的线性流里，
+        // 由 GONE 变 VISIBLE 的瞬间会把下面的 tab 栏和滚动区整体挤下去，手指还在屏幕上
+        // 就会看到来回一跳。挂到 outer 上、下拉时按 tab 栏底边定位，布局始终不动。
         pullHint = line("", 12, Theme.textSecondary, false);
         pullHint.setGravity(Gravity.CENTER);
         pullHint.setText(act.getString(R.string.pull_hint));
         pullHint.setVisibility(View.GONE);
         pullHint.setPadding(0, dp(4), 0, dp(4));
-        root.addView(pullHint);
 
         hintView = line("", 12, Theme.textSecondary, false);
         hintView.setPadding(0, dp(6), 0, 0);
@@ -189,6 +190,9 @@ final class ForkPane {
 
         outer.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        outer.addView(pullHint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP));
 
         // 右下角独立的一键更新：和菜单里那条同一个动作，但不用翻菜单。
         fab = pill("一键更新", true, this::updateAll);
@@ -264,6 +268,8 @@ final class ForkPane {
                     }
                     float shift = Math.min(delta * 0.42f, dp(110));
                     scrollView.setTranslationY(shift);
+                    // 贴在 tab 栏底边：提示条自己在 outer 里，改 y 不会让任何东西重新排版。
+                    pullHint.setY(toolbar.getBottom());
                     pullHint.setVisibility(View.VISIBLE);
                     pullHint.setText(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
                     break;
