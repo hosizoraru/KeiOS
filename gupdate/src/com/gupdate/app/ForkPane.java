@@ -292,14 +292,22 @@ final class ForkPane {
 
     /** 冷启动时由 MainActivity 调一次：和「软件更新」的自动检测并行跑，不用先切到这一页。 */
     void kickoff() {
+        if (!main.autoCheckOnLaunch()) return;
         if (autoTried || busy || !results.isEmpty() || token().isEmpty()) return;
         autoTried = true;
         refreshAll();
     }
 
-    /** 底栏切回来时调用：没刷新过就自动跑一次。 */
+    /** 底栏切回来时调用：没刷新过就自动跑一次——但「启动时自动检测」关着的时候不跑。 */
     void onShown() {
         recoverStaleRun();
+        if (!main.autoCheckOnLaunch()) {
+            if (!busy && results.isEmpty() && actionMsg.isEmpty()) {
+                actionMsg = "自动检测已关闭，点右上角刷新手动对比";
+            }
+            render();
+            return;
+        }
         render();
         if (!autoTried && !busy && results.isEmpty() && !token().isEmpty()) {
             autoTried = true;

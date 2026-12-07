@@ -456,6 +456,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
+    /** 「启动时自动检测」现在也管 Fork 页：进了这一页要不要自己跑，问的就是这个开关。 */
+    boolean autoCheckOnLaunch() {
+        return settings == null || settings.autoCheckOnLaunch;
+    }
+
     private void setForkMode(boolean on) {
         forkMode = on;
         if (screen != null) screen.setVisibility(on ? View.GONE : View.VISIBLE);
@@ -1912,7 +1917,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     settings.save(this);
                     dismissSheet();
                     Toast.makeText(this, settings.autoCheckOnLaunch
-                            ? "冷启动会自动检测" : "冷启动不再自动检测", Toast.LENGTH_SHORT).show();
+                            ? "冷启动会自动检测，Fork 页也照旧"
+                            : "冷启动和 Fork 页都不再自动检测", Toast.LENGTH_SHORT).show();
                 });
         if (failedCount > 0) {
             addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
