@@ -97,6 +97,9 @@ final class Backup {
         paneJson.put("sortAsc", pane.getBoolean("sortAsc", true));
         paneJson.put("kinds", pane.getString("kinds", ""));
         paneJson.put("selected", new JSONArray(pane.getStringSet("selected", new HashSet<String>())));
+        // 是不是「用户动过选择」必须原样带走：空集合配 selectedReady=false 是「还没选过」，
+        // 配 true 才是「选了零项」，反推会把后者当成前者。
+        paneJson.put("selectedReady", pane.getBoolean("selectedReady", false));
         // Fork 页的列表缓存与上次刷新时间：不带上，恢复后那一页要重新拉一次才有内容。
         paneJson.put("forks", pane.getString("forks", ""));
         paneJson.put("lastAt", pane.getLong("lastAt", 0L));
@@ -104,6 +107,9 @@ final class Backup {
 
         return root.toString(2);
     }
+
+    /** 变更说明只留前 4000 字：整份塞进备份会让文件翻几倍，卡片里也看不完。 */
+    private static final int BODY_CAP = 4000;
 
     private static JSONObject buildState(Context context, List<TrackedItem> items)
             throws Exception {
@@ -115,7 +121,12 @@ final class Backup {
         // 整条 TrackedItem 存进来：定义字段与 tracked 块重复，但换机恢复后版本号、Assets、
         // 失败原因能立刻显示，不用等第一轮检测。
         JSONArray rows = new JSONArray();
-        for (TrackedItem item : items) rows.put(item.toJson());
+        for (TrackedItem item : items) {
+            JSONObject row = item.toJson();
+            String body = row.optString("latestBody", "");
+            if (body.length() > BODY_CAP) row.put("latestBody", body.substring(0, BODY_CAP) + "…");
+            rows.put(row);
+        }
         state.put("items", rows);
         return state;
     }
@@ -177,8 +188,12 @@ final class Backup {
         return snap;
     }
 
-    /** @return true when settings were actually written (the file carried a settings block). */
-    static boolean applySettings(Context context, Snapshot snap) {
+    /**
+     * @param restoreState 只在「清空后恢复」时为 true：检测状态属于快照，合并模式下写回去会让
+     *                     头部突然显示成几个月前，历史也被别人的记录顶掉
+     * @return true when settings were actually written (the file carried a settings block)
+     */
+    static boolean applySettings(Context context, Snapshot snap, boolean restoreState) {
         boolean restored = false;
         if (snap.settingsJson != null && !snap.settingsJson.isEmpty()) {
             Prefs.app(context)
@@ -188,7 +203,7 @@ final class Backup {
         if (snap.hasToken) {
             TrackStore.setToken(context, snap.token);
         }
-        if (snap.hasLastCheck || snap.hasHistory) {
+        if (restoreState && (snap.hasLastCheck || snap.hasHistory)) {
             SharedPreferences.Editor edit = Prefs.app(context).edit();
             if (snap.hasLastCheck) edit.putLong("last_check", snap.lastCheck);
             if (snap.hasHistory) edit.putString("history", snap.historyText);
@@ -214,7 +229,9 @@ final class Backup {
                     if (!key.isEmpty()) keys.add(key);
                 }
                 edit.putStringSet("selected", keys);
-                edit.putBoolean("selectedReady", !keys.isEmpty());
+                // 老备份没有这个字段时按「有内容才算选过」兜底，新备份一律原样写回。
+                edit.putBoolean("selectedReady", pane.has("selectedReady")
+                        ? pane.optBoolean("selectedReady", false) : !keys.isEmpty());
             }
             edit.apply();
         }

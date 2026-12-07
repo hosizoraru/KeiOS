@@ -989,7 +989,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     /** Whole-app restore: 设置、清单页偏好、Token、检测状态和清单一起回来。 */
     private void applyBackup(Backup.Snapshot snap, boolean clearFirst) {
-        boolean settingsRestored = Backup.applySettings(this, snap);
+        boolean settingsRestored = Backup.applySettings(this, snap, clearFirst);
         if (clearFirst) {
             // 先落一次空列表，避免中途失败留下「清了一半」的中间态。
             allItems.clear();
