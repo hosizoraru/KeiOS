@@ -72,15 +72,6 @@ final class UpdateChecker {
         rateResetAt = 0L;
     }
 
-    static int rateRemaining() {
-        return rateRemaining;
-    }
-
-    /** Epoch millis when the hourly window resets, or 0 when unknown. */
-    static long rateResetAt() {
-        return rateResetAt;
-    }
-
     static String rateSummary() {
         if (rateRemaining < 0) return "额度未知";
         if (rateRemaining > 0) return "剩余 " + rateRemaining + " 次";

@@ -179,19 +179,6 @@ final class PkgProbe {
                 | ((data[offset + 3] & 0xFF) << 24);
     }
 
-    /** Convenience for tests: parse a byte array holding just the manifest chunk. */
-    static String packageOfManifestBytes(byte[] manifest) throws IOException {
-        String pkg = parsePackage(manifest);
-        if (pkg == null) throw new IOException("没能从 AndroidManifest 读出包名");
-        return pkg;
-    }
-
-    static byte[] manifestFromApk(InputStream apk) throws IOException {
-        byte[] bytes = readManifest(apk);
-        if (bytes == null) throw new IOException("安装包里没有 AndroidManifest.xml");
-        return bytes;
-    }
-
     static ByteArrayInputStream stream(byte[] bytes) {
         return new ByteArrayInputStream(bytes);
     }

@@ -54,17 +54,6 @@ final class RepoLink {
         return new RepoLink(NONE, "", "", "", "无法识别，粘贴仓库、用户主页或星标列表链接");
     }
 
-    boolean isRepo() {
-        return kind == REPO;
-    }
-
-    /** owner/repo, or the owner alone for a user page. */
-    String key() {
-        if (kind == REPO) return (owner + "/" + repo).toLowerCase(Locale.ROOT);
-        if (kind == USER) return owner.toLowerCase(Locale.ROOT);
-        return "";
-    }
-
     String repoUrl() {
         return "https://github.com/" + owner + "/" + repo;
     }

@@ -9,15 +9,12 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -34,7 +31,6 @@ final class Ui {
      * {@code setAlpha(0.55f)}, which on a dark card reads as the row turning grey.
      */
     static Drawable ripple(Context context, Drawable content, float radiusDp) {
-        if (android.os.Build.VERSION.SDK_INT < 21) return content;
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(0xFFFFFFFF);
         mask.setCornerRadius(dp(context, radiusDp));
@@ -56,10 +52,6 @@ final class Ui {
         void onPick(int index);
     }
 
-    interface Text {
-        void onText(String value);
-    }
-
     static void list(Activity activity, String title, String[] labels, int checked, final Pick pick) {
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -73,36 +65,6 @@ final class Ui {
             body.addView(row);
         }
         card(activity, title, body, null, null, 0.8f);
-    }
-
-    static void multi(Activity activity, String title, String[] labels, boolean[] checked,
-                      final Runnable onOk) {
-        LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-        final CheckBox[] boxes = new CheckBox[labels.length];
-        for (int i = 0; i < labels.length; i++) {
-            LinearLayout row = new LinearLayout(activity);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(activity, 18), dp(activity, 8), dp(activity, 14), dp(activity, 8));
-            CheckBox box = new CheckBox(activity);
-            box.setChecked(checked[i]);
-            box.setButtonTintList(ColorStateList.valueOf(ACCENT));
-            boxes[i] = box;
-            row.addView(box);
-            TextView label = new TextView(activity);
-            label.setText(labels[i]);
-            label.setTextColor(TEXT);
-            label.setTextSize(14f);
-            row.addView(label, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.setOnClickListener(v -> box.toggle());
-            body.addView(row);
-        }
-        card(activity, title, body, null, () -> {
-            for (int i = 0; i < boxes.length; i++) checked[i] = boxes[i].isChecked();
-            if (onOk != null) onOk.run();
-        }, 0.7f);
     }
 
     static void confirm(Activity activity, String title, String message, final Runnable onOk) {
@@ -127,32 +89,6 @@ final class Ui {
 
     static void message(Activity activity, String title, String message) {
         card(activity, title, messageView(activity, message), null, null, 0f);
-    }
-
-    static void input(Activity activity, String title, String hint, String value,
-                      boolean password, final Text onOk) {
-        LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-        final EditText input = new EditText(activity);
-        input.setHint(hint);
-        input.setText(value == null ? "" : value);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(Theme.textFaint);
-        input.setTextSize(13.5f);
-        input.setSingleLine(!password);
-        input.setBackgroundResource(R.drawable.bg_box);
-        input.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
-        input.setInputType(InputType.TYPE_CLASS_TEXT
-                | (password ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
-        body.addView(input);
-        card(activity, title, body, null, () -> {
-            if (onOk != null) onOk.onText(input.getText().toString());
-        }, 0f);
-        input.requestFocus();
-        input.post(() -> {
-            InputMethodManager imm = activity.getSystemService(InputMethodManager.class);
-            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-        });
     }
 
     /** Searchable single-choice picker used for binding an installed app to a tracked entry. */

@@ -172,11 +172,6 @@ final class GUpdateNotify {
         return next;
     }
 
-    static void clearItem(Context context, TrackedItem item) {
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager != null) manager.cancel(itemNotificationId(context, item));
-    }
-
     static void cancel(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager != null) manager.cancel(NOTIFICATION_ID);

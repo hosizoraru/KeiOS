@@ -49,14 +49,6 @@ final class Merge {
             }
             return sb.toString();
         }
-
-        String counts() {
-            StringBuilder sb = new StringBuilder();
-            sb.append("新增 ").append(added.size());
-            sb.append(" · 覆盖 ").append(changed.size());
-            sb.append(" · 未变 ").append(identical);
-            return sb.toString();
-        }
     }
 
     private Merge() {

@@ -73,10 +73,6 @@ final class TrackAdapter extends BaseAdapter {
         notifyDataSetChanged();
     }
 
-    boolean isExpanded(String id) {
-        return expanded.contains(id);
-    }
-
     void applySelection(boolean mode, Set<String> ids) {
         this.selectionMode = mode;
         this.selected = ids;
@@ -114,10 +110,8 @@ final class TrackAdapter extends BaseAdapter {
                 ? convertView
                 : LayoutInflater.from(context).inflate(R.layout.item_track, parent, false);
         final TrackedItem item = items.get(position);
-        if (android.os.Build.VERSION.SDK_INT >= 23) {
-            // ripple-only foreground: the row's own card background stays untouched
-            view.setForeground(Ui.ripple(context, null, 20));
-        }
+        // ripple-only foreground: the row's own card background stays untouched
+        view.setForeground(Ui.ripple(context, null, 20));
 
         TextView iconFallback = view.findViewById(R.id.tvIconFallback);
         ImageView icon = view.findViewById(R.id.ivIcon);

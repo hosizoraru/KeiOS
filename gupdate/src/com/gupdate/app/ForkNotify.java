@@ -183,7 +183,6 @@ final class ForkNotify {
     }
 
     private static void ensureChannel(Context context, NotificationManager manager) {
-        if (Build.VERSION.SDK_INT < 26) return;
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, "Fork 跟进进度", NotificationManager.IMPORTANCE_HIGH);
@@ -260,9 +259,7 @@ final class ForkNotify {
 
     private static Notification.Builder baseBuilder(Context context, NotificationManager manager,
                                                     String title, String content) {
-        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(context, CHANNEL_ID)
-                : new Notification.Builder(context);
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID);
         builder.setSmallIcon(context.getApplicationInfo().icon)
                 .setContentTitle(title)
                 .setContentText(content)
@@ -271,10 +268,8 @@ final class ForkNotify {
                 .setPriority(Notification.PRIORITY_HIGH)
                 .setStyle(new Notification.BigTextStyle().bigText(content))
                 .setShowWhen(true);
-        if (Build.VERSION.SDK_INT >= 26) {
-            builder.setColorized(true);
-            builder.setColor(0xFF3B82F6);
-        }
+        builder.setColorized(true);
+        builder.setColor(0xFF3B82F6);
         return builder;
     }
 

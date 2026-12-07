@@ -28,8 +28,6 @@
     <string name="selection_check">检测</string>
     <string name="selection_delete">删除</string>
     <string name="empty_action">导入跟踪配置</string>
-    <string name="filter_chip">%1$s · %2$d 项</string>
-    <string name="filter_open">过滤</string>
     <string name="cancelling">取消中…</string>
     <string name="select_all_off">取消全选</string>
     <string name="checking_row">检查中…</string>
@@ -42,7 +40,6 @@
     <string name="import_done">导入 %1$d 项，更新 %2$d 项，忽略 %3$d 项，跳过 %4$d 项非 GitHub 源</string>
     <string name="import_merge_title">清单有冲突</string>
     <string name="import_merge_message">文件里有 %1$d 条与本地不同，覆盖会用文件里的定义替换本地这一条（检测结果仍然保留）：\n\n%2$s</string>
-    <string name="import_merge_no_change">文件里有 %1$d 条与本地不同，全部相同 %2$d 条的检测结果会保留。</string>
     <string name="import_only_new">只新增</string>
     <string name="import_overwrite">覆盖 %1$d 条</string>
     <string name="restore_overwrite">覆盖 %1$d 条</string>
@@ -59,15 +56,11 @@
     <string name="sort_recent">最近检测优先</string>
     <string name="sort_name">按名称</string>
     <string name="sort_update">有更新优先</string>
-    <string name="filter_all">全部</string>
     <string name="seg_all">全部</string>
     <string name="seg_update">有更新</string>
     <string name="seg_failed">失败</string>
     <string name="seg_stable">稳定</string>
     <string name="seg_pre">预发</string>
-    <string name="filter_update">仅看有更新</string>
-    <string name="filter_failed">仅看失败</string>
-    <string name="filter_pre">仅看预发</string>
     <string name="copied">已复制</string>
     <string name="no_assets">这个 Release 没有附带文件</string>
     <string name="menu">菜单</string>
@@ -91,7 +84,6 @@
     <string name="menu_debug">调试</string>
     <string name="menu_sort">排序</string>
     <string name="menu_order">顺序</string>
-    <string name="menu_filter">过滤</string>
     <string name="menu_retry_failed">重试失败项</string>
     <string name="menu_retry_failed_count">%1$d 项，只重跑这些</string>
     <string name="menu_check_settings">检查与下载</string>
@@ -137,7 +129,6 @@
     <string name="bind_cleared">已解除包名绑定</string>
     <string name="pkg_auto">包名按应用名自动匹配</string>
     <string name="pkg_manual">包名手动绑定</string>
-    <string name="sort_hint">组内排序；已安装的条目始终排在未安装之前</string>
     <string name="menu_probe">识别安装包包名</string>
     <string name="probe_no_apk">这个 Release 没有附 APK 文件</string>
     <string name="probe_start">正在下载 %1$s 读取包名…</string>
@@ -238,5 +229,4 @@
     <string name="add_link_duplicate">已在列表里：%1$s</string>
     <string name="add_link_done">已添加 %1$s</string>
     <string name="add_link_failed">没添加：%1$s</string>
-    <string name="add_link_pending">已加入，稍后自动检测</string>
 </resources>

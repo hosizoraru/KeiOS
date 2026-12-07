@@ -42,11 +42,7 @@ public final class CheckService extends Service {
                 .putExtra(EXTRA_TOTAL, total)
                 .putExtra(EXTRA_LABEL, label == null ? "" : label);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
-            }
+            context.startForegroundService(intent);
         } catch (Exception error) {
             // A refused start (background restrictions, missing notification permission) must not
             // take the check down with it — it just runs without the keep-alive.

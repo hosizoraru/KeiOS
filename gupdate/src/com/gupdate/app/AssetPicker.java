@@ -108,12 +108,4 @@ final class AssetPicker {
         if (lower.contains("universal") || lower.contains("all")) return "universal";
         return "";
     }
-
-    /** Why this asset was picked, one short line for the row. */
-    static String reason(TrackedItem.Asset asset) {
-        String abi = abiOf(asset.name == null ? "" : asset.name.toLowerCase(Locale.ROOT));
-        if ("universal".equals(abi)) return "通用包";
-        if (!abi.isEmpty()) return abi;
-        return "单包";
-    }
 }

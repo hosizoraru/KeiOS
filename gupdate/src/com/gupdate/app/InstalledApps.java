@@ -68,14 +68,6 @@ final class InstalledApps {
         return false;
     }
 
-    static synchronized boolean isSystem(Context context, String pkg) {
-        if (pkg == null) return false;
-        for (App app : all(context)) {
-            if (app.pkg.equals(pkg)) return app.system;
-        }
-        return false;
-    }
-
     /**
      * Guesses the package for a tracked entry: exact normalised name match first, then a unique
      * containment match. Returns null when nothing is convincing enough to touch the entry.

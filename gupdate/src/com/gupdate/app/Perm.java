@@ -38,7 +38,6 @@ final class Perm {
     }
 
     static boolean install(Context context) {
-        if (Build.VERSION.SDK_INT < 26) return true;
         try {
             return context.getPackageManager().canRequestPackageInstalls();
         } catch (Exception error) {
