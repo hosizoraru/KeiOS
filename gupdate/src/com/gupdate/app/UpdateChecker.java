@@ -49,7 +49,8 @@ final class UpdateChecker {
      * 一条条目基本就是一次 Atom 请求，卡在 RTT 上，加并发几乎线性提速。
      * 6 是在手机上测下来既不触发 GitHub 二次限流、又能在 2 秒内跑完三十条的值。
      */
-    private static final int PARALLELISM = 6;
+    /** 同时发出去的检测路数；界面里也要显示，所以不放 private。 */
+    static final int PARALLELISM = 6;
     private static final String API = "https://api.github.com";
     /** How long to stop trying releases.atom after github.com refused to answer at all. */
     private static final long ATOM_BLOCK_MS = 10L * 60L * 1000L;
@@ -190,6 +191,9 @@ final class UpdateChecker {
                     }
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
+                } finally {
+                    // 一轮跑完（含取消、含超时）统一写一次缓存，写盘在工作线程上，不占主线程。
+                    HttpCache.flush(context);
                 }
             }
         }).start();
@@ -289,8 +293,8 @@ final class UpdateChecker {
             throw new IOException("Release 数据解析失败，已清缓存");
         }
         if (!fromCache && response.etag != null && !response.etag.isEmpty()) {
+            // 只入内存，落盘留给这一轮结束时统一做：这里每写一次都会把其余线程挡在缓存锁外。
             HttpCache.put(context, key, response.etag, response.body);
-            HttpCache.save(context);
         }
     }
 

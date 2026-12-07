@@ -71,29 +71,34 @@ final class HttpCache {
     /** Drops one entry, used when its cached body turned out to be unparsable. */
     static synchronized void remove(Context context, String key) {
         load(context);
-        if (root.remove(key) != null) {
-            dirty = true;
-            save(context);
+        if (root.remove(key) != null) dirty = true;
+    }
+
+    /**
+     * 一次检测只写一次盘。原先每个仓库一取到响应就整份重写，而这份文件是全部仓库的缓存合在
+     * 一起的，三十条就写三十遍；写的时候还占着类锁，其余五个线程连 {@link #etag} 都调不了，
+     * 于是并行检测被拖成了一轮一轮的串行。现在 put/remove 只把 dirty 立起来，
+     * 由 {@link #flush} 在整轮跑完时统一落盘，串行化点就此消失。
+     */
+    static void flush(Context context) {
+        String json;
+        synchronized (HttpCache.class) {
+            load(context);
+            if (!dirty || root == null) return;
+            json = root.toString();
+            dirty = false;
         }
+        // 文件写在锁外：其余线程照常读缓存、照常发请求，不必等这块磁盘。
+        write(context, json);
     }
 
-    static synchronized void clear(Context context) {
-        load(context);
-        root = new JSONObject();
-        dirty = true;
-        save(context);
-    }
-
-    static synchronized void save(Context context) {
-        if (!dirty || root == null) return;
-        dirty = false;
+    private static void write(Context context, String json) {
         File target = new File(context.getFilesDir(), FILE);
         File temp = new File(context.getFilesDir(), FILE + ".tmp");
         try {
-            byte[] bytes = root.toString().getBytes(StandardCharsets.UTF_8);
             FileOutputStream out = new FileOutputStream(temp);
             try {
-                out.write(bytes);
+                out.write(json.getBytes(StandardCharsets.UTF_8));
                 out.flush();
             } finally {
                 out.close();

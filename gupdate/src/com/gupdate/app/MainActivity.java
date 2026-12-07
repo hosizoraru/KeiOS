@@ -112,6 +112,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private String focusId = "";
     /** 本次检测里有新版本的仓库，只留前 6 个，写进检测历史用。 */
     private final List<String> changedThisRun = new ArrayList<>();
+    /** 上一轮检测从开始到收尾的墙钟时长，用来判断并发有没有真的跑起来。 */
+    private long lastCheckMs;
+    private long checkStartedAt;
 
     private int sortMode = SORT_RECENT;
     private boolean orderAsc = false;
@@ -1258,6 +1261,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
 
         changedThisRun.clear();
+        checkStartedAt = System.currentTimeMillis();
         currentRun = UpdateChecker.checkAll(this, snapshot, TrackStore.token(this), settings, new UpdateChecker.Listener() {
             @Override
             public void onItemUpdated(TrackedItem item) {
@@ -1287,6 +1291,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             @Override
             public void onFinished(int ok, int failed, boolean rateLimited, boolean cancelled) {
                 if (gone()) return;
+                if (checkStartedAt > 0 && !perItem) {
+                    lastCheckMs = System.currentTimeMillis() - checkStartedAt;
+                    checkStartedAt = 0;
+                }
                 checking = false;
                 currentRun = null;
                 // From here on the process may be frozen again like any other background app.
@@ -2099,7 +2107,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）")
                 .append('\n');
         sb.append("上次检测 ").append(TrackStore.lastCheckedAt(this) <= 0
-                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this))).append('\n');
+                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this)))
+                .append(lastCheckMs > 0
+                        ? " · 耗时 " + String.format(Locale.CHINA, "%.1f", lastCheckMs / 1000.0) + " 秒"
+                        : "")
+                .append(" · 并发 ").append(UpdateChecker.PARALLELISM).append('\n');
         int errors = 0;
         for (TrackedItem item : allItems) {
             if (!item.error.isEmpty()) errors++;
