@@ -75,6 +75,14 @@ yes: standard output: Broken pipe
   ok   纯中文
   ok   JSON 不当链接
   ok   非法 owner 下划线
+  ok   合并：新增 1 条
+  ok   合并：只有定义不同的那条算冲突
+  ok   合并：内容相同的不算冲突
+  ok   合并：counts 三个数字都报出来
+  ok   合并：冲突名单点到名字
+  ok   合并：没有冲突时不弹确认
+  ok   合并：列表超过上限时给总数
+  ok   合并：没有 id 的行直接丢掉
 ALL PASS
 + echo '== build'
 == build
@@ -83,12 +91,11 @@ ALL PASS
 [1/6] aapt2 compile
 [2/6] aapt2 link
 [3/6] javac
+src/com/gupdate/app/MainActivity.java:886: error: cannot find symbol
+            Ui.choice(this,
+              ^
+  symbol:   method choice(MainActivity,String,String,String,()->finish[...]alse),String,()->finish[...]true))
+  location: class Ui
 Note: Some input files use or override a deprecated API.
 Note: Recompile with -Xlint:deprecation for details.
-[4/6] d8
-[5/6] package
-[6/6] sign
--rw-r--r-- 1 runner runner 216K Dec  6 23:38 G-Update-1.13.12-unsigned.apk
-OK (unsigned)
-+ ls -l G-Update-1.13.12-unsigned.apk
--rw-r--r-- 1 runner runner 220315 Dec  6 23:38 G-Update-1.13.12-unsigned.apk
+1 error
