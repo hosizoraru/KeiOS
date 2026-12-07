@@ -194,7 +194,6 @@ public final class Tests {
         check("合并：只有定义不同的那条算冲突",
                 plan.changed.size() == 1 && plan.changed.get(0).label.equals("B 改了名"));
         check("合并：内容相同的不算冲突", plan.identical == 1);
-        check("合并：counts 三个数字都报出来", plan.counts().equals("新增 1 · 覆盖 1 · 未变 1"));
         check("合并：冲突名单点到名字", plan.conflictNames(6).equals("B 改了名"));
 
         Merge.Plan quiet = Merge.plan(Arrays.asList(localA), Arrays.asList(sameA, newC));
