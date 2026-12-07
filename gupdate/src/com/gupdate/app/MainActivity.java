@@ -141,6 +141,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private UpdateChecker.Run currentRun;
     private boolean selectionMode;
     private boolean launchCheckStarted;
+    /** 用户已经手动刷了某一页：这一轮冷启动就不要再自动跑另一页，免得一次手势冒出两路检测。 */
+    private volatile boolean launchCheckCancelled;
     /** True for the on-launch check: it refreshes quietly instead of firing notifications. */
     private boolean autoCheckRun;
     private long lastProgressAt;
@@ -456,6 +458,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
+    /** Fork 页手动刷新时叫一声：这一轮冷启动的「软件更新」自动检测就不必再跑了。 */
+    void skipPendingLaunchCheck() {
+        launchCheckCancelled = true;
+    }
+
     /** 「启动时自动检测」现在也管 Fork 页：进了这一页要不要自己跑，问的就是这个开关。 */
     boolean autoCheckOnLaunch() {
         return settings == null || settings.autoCheckOnLaunch;
@@ -510,6 +517,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         if (launchCheckStarted) return;
         launchCheckStarted = true;
         main.postDelayed(() -> {
+            if (launchCheckCancelled) return;
             if (checking || allItems.isEmpty() || isFinishing()) return;
             autoCheckRun = true;
             startCheck(new ArrayList<>(allItems), false);
@@ -614,6 +622,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     pulling = false;
                     if (trigger) {
                         pullView.setText(R.string.pull_loading);
+                        // 下拉只认这一页：Fork 页那次「冷启动自动跑」如果还没发生，就此取消。
+                        if (forkPane != null) {
+                            forkPane.skipPendingKickoff();
+                        }
                         startCheck(allItems, false);
                     } else {
                         pullView.setVisibility(View.GONE);
@@ -1864,6 +1876,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         if (checking) {
             toast("正在检测，等这次跑完");
             return;
+        }
+        if (forkPane != null) {
+            forkPane.skipPendingKickoff();
         }
         startCheck(allItems, false);
     }

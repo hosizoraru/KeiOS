@@ -314,7 +314,7 @@ final class ForkNotify {
             Notification.Action openAction = new Notification.Action.Builder(
                     small, "打开", openIntent(context)).build();
             Notification.Action ackAction = new Notification.Action.Builder(
-                    small, "忽略", ackIntent(context)).build();
+                    small, "关闭", ackIntent(context)).build();
             Bundle actions = new Bundle();
             actions.putParcelable("key_action_open", openAction);
             actions.putParcelable("key_action_ack", ackAction);
@@ -421,7 +421,7 @@ final class ForkNotify {
             if (!state.running) {
                 JSONArray buttons = new JSONArray();
                 buttons.put(actionJson("key_action_open", "打开"));
-                buttons.put(actionJson("key_action_ack", "忽略"));
+                buttons.put(actionJson("key_action_ack", "关闭"));
                 param.put("textButton", buttons);
             }
 

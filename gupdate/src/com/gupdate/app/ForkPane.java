@@ -121,6 +121,8 @@ final class ForkPane {
     private volatile boolean destroyed;
     /** 用户按了「取消」：正在跑的对比在下一个仓库之前停下，结果按已完成的部分保留。 */
     private volatile boolean cancelRequested;
+    /** 「软件更新」页刚被手动刷过：这次冷启动的 Fork 自动跑就跳过，别一次手势两路检测。 */
+    private volatile boolean kickoffCancelled;
     /** Bumped by each new run and by the watchdog, so a superseded run cannot write its result. */
     private int runGen;
 
@@ -208,7 +210,16 @@ final class ForkPane {
 
     /** 供顶栏统一的刷新按钮调用。 */
     void refreshNow() {
+        main.skipPendingLaunchCheck();
         refreshAll();
+    }
+
+    /**
+     * 用户在「软件更新」页手动刷了：只取消这次冷启动后面那次「自动跑一遍」，
+     * 不影响之后第一次切到本页时的那次自动对比。
+     */
+    void skipPendingKickoff() {
+        kickoffCancelled = true;
     }
 
     /**
@@ -261,6 +272,8 @@ final class ForkPane {
                     pulling = false;
                     if (trigger) {
                         pullHint.setText(R.string.pull_loading);
+                        // 下拉只认这一页：主页那次「冷启动自动检测」如果还没发生，就此取消。
+                        main.skipPendingLaunchCheck();
                         refreshAll();
                     } else {
                         pullHint.setVisibility(View.GONE);
@@ -292,6 +305,7 @@ final class ForkPane {
 
     /** 冷启动时由 MainActivity 调一次：和「软件更新」的自动检测并行跑，不用先切到这一页。 */
     void kickoff() {
+        if (kickoffCancelled) return;
         if (!main.autoCheckOnLaunch()) return;
         if (autoTried || busy || !results.isEmpty() || token().isEmpty()) return;
         autoTried = true;

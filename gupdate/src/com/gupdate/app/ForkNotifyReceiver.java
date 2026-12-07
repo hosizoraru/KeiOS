@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** 超级岛上点「忽略」时把 Fork 跟进那条通知收掉，不打开应用。 */
+/** 超级岛上点「关闭」时把 Fork 跟进那条通知收掉，不打开应用。 */
 public final class ForkNotifyReceiver extends BroadcastReceiver {
 
     @Override

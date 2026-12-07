@@ -170,7 +170,7 @@
     <string name="notify_label_updates">更%1$d</string>
     <string name="notify_label_failed">败%1$d</string>
     <string name="notify_open">打开</string>
-    <string name="notify_ack">知道了</string>
+    <string name="notify_ack">关闭</string>
     <string name="scope_all">全部 %1$d 项</string>
     <string name="scope_all_compact">全部 %1$d</string>
     <string name="scope_single">单项</string>
