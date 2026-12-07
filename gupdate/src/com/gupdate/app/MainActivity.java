@@ -85,6 +85,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** 包名 → 已安装版本；15 秒内复用，见 {@link #installedVersion(String)}。 */
+    private final java.util.Map<String, String> installedCache =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<String, String>());
+    private long installedCacheAt;
+    private static final long INSTALLED_TTL_MS = 15000L;
 
     private ListView listView;
     private TextView emptyView;
@@ -3218,15 +3223,29 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     // ------------------------------------------------------------ helpers
 
+    /**
+     * 已安装版本带一层 15 秒缓存：一轮检测里这一行要被问几十次（进度、通知、列表绑定），
+     * 每次都 getPackageInfo 就是几十次跨进程调用，全压在 UI 线程上。
+     */
     private String installedVersion(String packageName) {
         if (packageName == null || packageName.trim().isEmpty()) return "";
-        try {
-            android.content.pm.PackageInfo info =
-                    getPackageManager().getPackageInfo(packageName.trim(), 0);
-            return info.versionName == null ? "" : info.versionName;
-        } catch (Exception ignored) {
-            return "";
+        String key = packageName.trim();
+        long now = System.currentTimeMillis();
+        if (now - installedCacheAt > INSTALLED_TTL_MS) {
+            installedCache.clear();
+            installedCacheAt = now;
         }
+        String cached = installedCache.get(key);
+        if (cached != null) return cached;
+        String value = "";
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(key, 0);
+            value = info.versionName == null ? "" : info.versionName;
+        } catch (Exception ignored) {
+            value = "";
+        }
+        installedCache.put(key, value);
+        return value;
     }
 
     private void openUrl(String url) {

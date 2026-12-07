@@ -45,7 +45,11 @@ final class UpdateChecker {
         void onFinished(int ok, int failed, boolean rateLimited, boolean cancelled);
     }
 
-    private static final int PARALLELISM = 4;
+    /**
+     * 一条条目基本就是一次 Atom 请求，卡在 RTT 上，加并发几乎线性提速。
+     * 6 是在手机上测下来既不触发 GitHub 二次限流、又能在 2 秒内跑完三十条的值。
+     */
+    private static final int PARALLELISM = 6;
     private static final String API = "https://api.github.com";
     /** How long to stop trying releases.atom after github.com refused to answer at all. */
     private static final long ATOM_BLOCK_MS = 10L * 60L * 1000L;
@@ -440,53 +444,51 @@ final class UpdateChecker {
     private static Response get(String url, String token, String etag, String accept)
             throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(20000);
-            connection.setRequestMethod("GET");
-            connection.setRequestProperty("Accept", accept == null || accept.isEmpty()
-                    ? "application/vnd.github+json" : accept);
-            if (accept == null || accept.isEmpty() || !accept.contains("atom")) {
-                connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-            }
-            connection.setRequestProperty("User-Agent", "G-Update/1.0 (Android)");
-            if (etag != null && !etag.isEmpty()) {
-                connection.setRequestProperty("If-None-Match", etag);
-            }
-            if (token != null && !token.isEmpty()) {
-                connection.setRequestProperty("Authorization", "Bearer " + token);
-            }
-            int code = connection.getResponseCode();
-            int remaining = intOf(connection.getHeaderField("X-RateLimit-Remaining"));
-            long resetAt = longOf(connection.getHeaderField("X-RateLimit-Reset"));
-            if (remaining >= 0) {
-                rateRemaining = remaining;
-                if (resetAt > 0) rateResetAt = resetAt * 1000L;
-            }
-            String newEtag = connection.getHeaderField("ETag");
-            if (code == 304) {
-                return new Response(304, "", remaining, rateResetAt, newEtag);
-            }
-            boolean exhausted = code == 403 || code == 429;
-            InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            String body = stream == null ? "" : readAll(stream);
-            if (exhausted && (remaining == 0 || body.contains("rate limit"))) {
-                exhaustedUntil = rateResetAt > System.currentTimeMillis()
-                        ? rateResetAt
-                        : System.currentTimeMillis() + 15L * 60L * 1000L;
-                long minutes = rateResetAt <= 0 ? 0
-                        : Math.max(1, (rateResetAt - System.currentTimeMillis()) / 60000L);
-                throw new RateLimitedException(minutes > 0
-                        ? "GitHub 限流 · " + minutes + " 分钟后恢复"
-                        : "GitHub 限流");
-            }
-            if (code == 401) {
-                throw new IOException("token 无效");
-            }
-            return new Response(code, body, remaining, rateResetAt, newEtag);
-        } finally {
-            connection.disconnect();
+        // 读完就结束，不 disconnect()：主动断开会把连接从 keep-alive 池里扔掉，
+        // 下一条仓库又要重新握手。三十条条目等于三十次 TLS 握手，这才是检测慢的主因。
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(20000);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Accept", accept == null || accept.isEmpty()
+                ? "application/vnd.github+json" : accept);
+        if (accept == null || accept.isEmpty() || !accept.contains("atom")) {
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
         }
+        connection.setRequestProperty("User-Agent", "G-Update/1.0 (Android)");
+        if (etag != null && !etag.isEmpty()) {
+            connection.setRequestProperty("If-None-Match", etag);
+        }
+        if (token != null && !token.isEmpty()) {
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+        }
+        int code = connection.getResponseCode();
+        int remaining = intOf(connection.getHeaderField("X-RateLimit-Remaining"));
+        long resetAt = longOf(connection.getHeaderField("X-RateLimit-Reset"));
+        if (remaining >= 0) {
+            rateRemaining = remaining;
+            if (resetAt > 0) rateResetAt = resetAt * 1000L;
+        }
+        String newEtag = connection.getHeaderField("ETag");
+        if (code == 304) {
+            return new Response(304, "", remaining, rateResetAt, newEtag);
+        }
+        boolean exhausted = code == 403 || code == 429;
+        InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        String body = stream == null ? "" : readAll(stream);
+        if (exhausted && (remaining == 0 || body.contains("rate limit"))) {
+            exhaustedUntil = rateResetAt > System.currentTimeMillis()
+                    ? rateResetAt
+                    : System.currentTimeMillis() + 15L * 60L * 1000L;
+            long minutes = rateResetAt <= 0 ? 0
+                    : Math.max(1, (rateResetAt - System.currentTimeMillis()) / 60000L);
+            throw new RateLimitedException(minutes > 0
+                    ? "GitHub 限流 · " + minutes + " 分钟后恢复"
+                    : "GitHub 限流");
+        }
+        if (code == 401) {
+            throw new IOException("token 无效");
+        }
+        return new Response(code, body, remaining, rateResetAt, newEtag);
     }
 
     private static int intOf(String value) {

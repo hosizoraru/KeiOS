@@ -93,7 +93,12 @@ final class ForkPane {
     private int rateLeft = -1;
 
     private JSONArray forks;
-    private final Map<String, String[]> results = new HashMap<>();
+    /**
+     * 对比结果：4 路并发写、UI 线程边跑边读（统计、进度、列表），所以用并发容器。
+     * 迭代是弱一致的——跑到一半看到的结果少几条无所谓，收尾会整体重绘一次。
+     */
+    private final Map<String, String[]> results =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, String> kinds = new HashMap<>();
     private final Set<String> selected = new HashSet<>();
 
@@ -450,13 +455,6 @@ final class ForkPane {
         hintView.setTextColor(color);
         hintView.setText(value);
         hintView.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
-    }
-
-    private String accountLine() {
-        StringBuilder sb = new StringBuilder();
-        sb.append(login.length() > 0 ? "@" + login : "未登录");
-        if (scopes != null && scopes.length() > 0) sb.append(" · ").append(scopes);
-        return sb.toString();
     }
 
     // ------------------------------------------------------------ 工具条
@@ -1286,26 +1284,40 @@ final class ForkPane {
                 }
                 saveKinds();
 
-                int index = 0;
+                // 一条仓库就是一次 compare 请求，串行跑九条要九次 RTT。改成 4 路并发，
+                // 每条只在拿结果时碰一次共享 map，顺序无所谓，进度条按完成数走。
+                final int total = todo.size();
+                final java.util.concurrent.atomic.AtomicInteger finished =
+                        new java.util.concurrent.atomic.AtomicInteger();
+                java.util.concurrent.ExecutorService pool =
+                        java.util.concurrent.Executors.newFixedThreadPool(4);
                 for (JSONObject repo : todo) {
-                    // A newer run (or the page being torn down) makes this loop pointless work.
-                    if (gen != runGen) return;
-                    if (cancelRequested) break;
-                    index++;
-                    final int current = index;
-                    final int total = todo.size();
-                    final String full = repo.optString("full_name");
-                    ui(() -> {
-                        setHint("正在对比 " + current + "/" + total + "：" + full,
-                                Theme.textSecondary);
-                        ForkNotify.progress(act, current, total, aheadCount(),
-                                current + "/" + total + " · " + shortName(full));
+                    final JSONObject target = repo;
+                    pool.execute(() -> {
+                        // A newer run (or the page being torn down) makes this work pointless.
+                        if (gen != runGen || cancelRequested) return;
+                        final String full = target.optString("full_name");
+                        String[] result;
+                        try {
+                            result = compare(target);
+                        } catch (Throwable error) {
+                            result = new String[]{"error", "0", "0", "", apiError(error)};
+                        }
+                        results.put(full, result);
+                        final int current = finished.incrementAndGet();
+                        ui(() -> {
+                            setHint("正在对比 " + current + "/" + total + "：" + full,
+                                    Theme.textSecondary);
+                            ForkNotify.progress(act, current, total, aheadCount(),
+                                    current + "/" + total + " · " + shortName(full));
+                        });
                     });
-                    try {
-                        results.put(full, compare(repo));
-                    } catch (Throwable error) {
-                        results.put(full, new String[]{"error", "0", "0", "", apiError(error)});
-                    }
+                }
+                pool.shutdown();
+                try {
+                    pool.awaitTermination(120, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
                 }
                 prefs.edit().putString("forks", forks.toString()).apply();
             }
@@ -1715,7 +1727,7 @@ final class ForkPane {
         readRate(connection);
         InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
         String body = in == null ? "" : read(in, capBytes);
-        connection.disconnect();
+        // 不 disconnect：读完就还给 keep-alive 池，对比九条仓库不用握九次手。
         if (code != 200) throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 90));
         return body;
     }
@@ -1740,7 +1752,6 @@ final class ForkPane {
         readRate(connection);
         InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
         String body = in == null ? "" : read(in, 0);
-        connection.disconnect();
         if (code != 200 && code != 201 && code != 202 && code != 204) {
             throw new Exception("HTTP " + code + " " + clip(apiMessage(body), 110)
                     + (code == 403 ? "（scope 要 repo + workflow）" : ""));
