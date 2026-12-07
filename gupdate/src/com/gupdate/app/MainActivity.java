@@ -7,7 +7,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -31,7 +30,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -139,8 +137,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private String pendingExport;
     /** true 时 pendingExport 是整机备份，写盘后的提示语不一样。 */
     private boolean pendingBackup;
-    private View sheetOverlay;
     private View screen;
+
+    /** 底部面板的遮罩与卡片都归它管，Activity 不再自己持有那一层视图。 */
+    private Sheets sheets;
 
     /** 底栏切页：true 表示当前停在「Fork 跟进」。 */
     private boolean forkMode;
@@ -165,6 +165,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         Edge.install(this);
         Theme.applyBars(getWindow(), Theme.light(this, settings));
         setContentView(R.layout.activity_main);
+        sheets = new Sheets(this);
         screen = findViewById(R.id.screen);
         Backdrop.wash(screen);
         Edge.fit(screen);
@@ -2418,7 +2419,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     @Override
     public void onBackPressed() {
-        if (sheetOverlay != null) {
+        if (sheets.showing()) {
             dismissSheet();
             return;
         }
@@ -2688,175 +2689,28 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     // ------------------------------------------------------------ sheet plumbing
 
+    // 面板的遮罩、卡片、标题行、菜单行都在 Sheets 里；这里只留同名委托，
+    // 调用点和以前完全一致，Activity 少掉两百多行视图搭建。
+
     private void showSheet(int titleRes, View body, boolean tall, final Runnable onSave) {
-        showSheetText(getString(titleRes), body, tall, onSave);
+        sheets.show(titleRes, body, tall, onSave);
     }
 
     /** 同一个底部面板，标题直接给字符串：Fork 页的菜单没有对应的 string 资源。 */
     void showSheetText(CharSequence titleText, View body, boolean tall, final Runnable onSave) {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.bg_sheet);
-        root.setPadding(dp(4), dp(4), dp(4), dp(12));
-
-        LinearLayout handleWrap = new LinearLayout(this);
-        handleWrap.setGravity(Gravity.CENTER);
-        handleWrap.setPadding(0, dp(7), 0, dp(3));
-        View handle = new View(this);
-        GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(Theme.stroke);
-        handleBg.setCornerRadius(dp(2));
-        handle.setBackground(handleBg);
-        handleWrap.addView(handle, new LinearLayout.LayoutParams(dp(38), dp(4)));
-        root.addView(handleWrap);
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(10), 0, dp(10), dp(6));
-
-        ImageView close = new ImageView(this);
-        close.setImageResource(R.drawable.ic_close);
-        close.setImageTintList(ColorStateList.valueOf(Theme.iconTint));
-        close.setBackgroundResource(R.drawable.bg_float);
-        close.setPadding(dp(8), dp(8), dp(8), dp(8));
-        close.setOnClickListener(v -> dismissSheet());
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(36), dp(36));
-        buttonParams.setMargins(dp(4), dp(4), dp(4), dp(4));
-        head.addView(close, buttonParams);
-
-        TextView title = new TextView(this);
-        title.setText(titleText);
-        title.setTextColor(Theme.textPrimary);
-        title.setTextSize(17f);
-        title.setGravity(Gravity.CENTER);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        head.addView(title, weightParams());
-
-        ImageView done = new ImageView(this);
-        done.setImageResource(R.drawable.ic_check);
-        done.setImageTintList(ColorStateList.valueOf(Theme.accent));
-        done.setBackgroundResource(R.drawable.bg_float);
-        done.setPadding(dp(9), dp(9), dp(9), dp(9));
-        done.setOnClickListener(v -> {
-            if (onSave != null) onSave.run();
-            dismissSheet();
-        });
-        head.addView(done, buttonParams);
-        root.addView(head);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout padded = new LinearLayout(this);
-        padded.setOrientation(LinearLayout.VERTICAL);
-        padded.setPadding(dp(12), 0, dp(12), dp(4));
-        padded.addView(body);
-        scroll.addView(padded);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // The sheet lives inside the activity window instead of a dialog window. A dialog is laid
-        // out inside the safe area on this device, so its card could never reach the physical
-        // bottom and the gap below it showed the system navigation strip. The activity window is
-        // already edge to edge, so a plain overlay covers that strip with the card's own colour.
-        final FrameLayout overlay = new FrameLayout(this);
-        // Lighter than a normal scrim: the blur already separates the sheet from the list.
-        overlay.setBackgroundColor(0x42000000);
-        overlay.setClickable(true);
-        overlay.setOnClickListener(v -> dismissSheet());
-
-        FrameLayout.LayoutParams rootParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rootParams.gravity = Gravity.BOTTOM;
-        root.setClickable(true);
-        root.setOnClickListener(v -> {
-        });
-        overlay.addView(root, rootParams);
-
-        // The card reaches the physical bottom edge (it is glass, the pill floats on it), but its
-        // last row must stay above the gesture bar, so the inset is padding, not a gap.
-        int navInset = Edge.navBottom(this.getWindow().getDecorView());
-        root.setPadding(dp(4), dp(4), dp(4), Math.max(navInset + dp(10), dp(14)));
-
-        ViewGroup host = findViewById(android.R.id.content);
-        host.addView(overlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        sheetOverlay = overlay;
-
-        Glass.blur(forkMode && forkRoot != null ? forkRoot : screen);
-
-        overlay.setAlpha(0f);
-        root.setTranslationY(dp(24));
-        overlay.animate().alpha(1f).setDuration(160).start();
-        root.animate().translationY(0f).setDuration(180).start();
-
-        final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.84f);        root.post(() -> capSheet(root, head, scroll, maxHeight, tall));
-    }
-
-    /**
-     * Keeps a sheet inside the screen. Before this the menu simply grew past the bottom edge and the
-     * last rows could not be reached; the content now scrolls instead of being clipped.
-     */
-    private void capSheet(LinearLayout root, View head, ScrollView scroll, int maxHeight,
-                          boolean tall) {
-        if (scroll == null) return;
-        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) scroll.getLayoutParams();
-        int overhead = root.getPaddingTop() + root.getPaddingBottom() + head.getHeight() + dp(10);
-        int available = Math.max(dp(200), maxHeight - overhead);
-        View content = scroll.getChildAt(0);
-        int contentHeight = content == null ? 0 : content.getHeight();
-        int target;
-        if (tall) {
-            target = available;
-        } else if (contentHeight > available) {
-            target = available;
-        } else {
-            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            scroll.setLayoutParams(params);
-            return;
-        }
-        params.height = target;
-        scroll.setLayoutParams(params);
+        sheets.showText(titleText, body, tall, onSave, forkMode && forkRoot != null ? forkRoot : screen);
     }
 
     void closeSheet() {
-        dismissSheet();
+        sheets.dismiss();
     }
 
     private void dismissSheet() {
-        final View overlay = sheetOverlay;
-        sheetOverlay = null;
-        if (overlay == null) return;
-        overlay.animate().alpha(0f).setDuration(140).withEndAction(() -> {
-            if (overlay.getParent() instanceof ViewGroup) {
-                ((ViewGroup) overlay.getParent()).removeView(overlay);
-            }
-            Glass.clear(screen);
-            if (forkRoot != null) Glass.clear(forkRoot);
-        }).start();
+        sheets.dismiss();
     }
 
     private View quickAction(int iconRes, int labelRes, View.OnClickListener listener) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(0, dp(10), 0, dp(10));
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setImageTintList(ColorStateList.valueOf(Theme.textPrimary));
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
-        iconParams.gravity = Gravity.CENTER;
-        box.addView(icon, iconParams);
-        TextView label = new TextView(this);
-        label.setText(labelRes);
-        label.setTextColor(Theme.textSecondary);
-        label.setTextSize(11.5f);
-        label.setGravity(Gravity.CENTER);
-        label.setPadding(0, dp(6), 0, 0);
-        box.addView(label);
-        box.setOnClickListener(listener);
-        return box;
+        return sheets.quickAction(iconRes, getString(labelRes), listener);
     }
 
     private void addSheetRow(LinearLayout parent, int iconRes, int titleRes, String subtitle,
@@ -2867,46 +2721,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     /** 同一条菜单行，标题是字符串而不是资源 id。 */
     void addSheetRowText(LinearLayout parent, int iconRes, CharSequence titleText, String subtitle,
                          View.OnClickListener listener) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(10), dp(8), dp(10));
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setImageTintList(ColorStateList.valueOf(Theme.textSecondary));
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(20), dp(20));
-        iconParams.setMargins(dp(4), 0, dp(14), 0);
-        row.addView(icon, iconParams);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText(titleText);
-        title.setTextColor(Theme.textPrimary);
-        title.setTextSize(15f);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText(subtitle);
-        sub.setTextColor(Theme.textSecondary);
-        sub.setTextSize(11.5f);
-        sub.setPadding(0, dp(2), 0, 0);
-        texts.addView(sub);
-        row.addView(texts, weightParams());
-
-        TextView arrow = new TextView(this);
-        arrow.setText("\u203a");
-        arrow.setTextColor(Theme.textFaint);
-        arrow.setTextSize(18f);
-        row.addView(arrow);
-
-        GradientDrawable sheetShape = new GradientDrawable();
-        sheetShape.setColor(0x00000000);
-        sheetShape.setCornerRadius(dp(12));
-        row.setBackground(Ui.ripple(this, sheetShape, 12));
-        row.setOnClickListener(listener);
-        parent.addView(row);
+        sheets.row(parent, iconRes, titleText, subtitle, listener);
     }
+
 
     private void addToggle(LinearLayout parent, int titleRes, int descRes, boolean value,
                            final BoolSink sink) {

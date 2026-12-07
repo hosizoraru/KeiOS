@@ -1504,6 +1504,7 @@ final class ForkPane {
         renderList();
         new Thread(() -> {
             int ok = 0, fail = 0, done = 0;
+            List<JSONObject> doneRepos = new ArrayList<>();
             for (JSONObject repo : list) {
                 done++;
                 final String full = repo.optString("full_name");
@@ -1518,10 +1519,27 @@ final class ForkPane {
                 } catch (Throwable error) {
                     fail++;
                 }
-                try {
-                    results.put(full, compare(repo));
-                } catch (Throwable ignored) {
-                }
+                // 不在这里逐个 compare：快进本身必须一条一条走，但复查可以等全部合完再并发，
+                // 批量快进九个仓库就少掉八次串行 RTT 的等待。
+                doneRepos.add(repo);
+            }
+            // 复查和刷新页同一个套路：4 路并发，每条只碰一次共享 map。
+            java.util.concurrent.ExecutorService pool =
+                    java.util.concurrent.Executors.newFixedThreadPool(4);
+            for (JSONObject repo : doneRepos) {
+                final JSONObject target = repo;
+                pool.execute(() -> {
+                    try {
+                        results.put(target.optString("full_name"), compare(target));
+                    } catch (Throwable ignored) {
+                    }
+                });
+            }
+            pool.shutdown();
+            try {
+                pool.awaitTermination(120, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
             }
             final int success = ok, failed = fail;
             ui(() -> {
