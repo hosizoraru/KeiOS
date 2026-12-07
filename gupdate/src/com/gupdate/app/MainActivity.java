@@ -849,7 +849,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 String text = readUri(uri);
                 if (Backup.looksLikeBackup(text)) {
                     final Backup.Snapshot snap = Backup.parse(text);
-                    main.post(() -> applyBackup(snap));
+                    main.post(() -> offerRestore(snap));
                 } else {
                     final ImportParser.Result result = ImportParser.parse(text);
                     main.post(() -> applyImport(result));
@@ -869,7 +869,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             try {
                 if (Backup.looksLikeBackup(text)) {
                     final Backup.Snapshot snap = Backup.parse(text);
-                    main.post(() -> applyBackup(snap));
+                    main.post(() -> offerRestore(snap));
                     return;
                 }
                 final ImportParser.Result result = ImportParser.parse(text);
@@ -976,12 +976,32 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return new int[]{added, updated, kept};
     }
 
-    /** Whole-app restore: 设置、清单页偏好、Token 和清单一起回来。 */
-    private void applyBackup(Backup.Snapshot snap) {
-        String beforeMode = settings == null ? "" : settings.displayMode;
+    /** 备份恢复前先选语义：合并（保留现有条目）还是清空后恢复（与备份完全一致）。 */
+    private void offerRestore(final Backup.Snapshot snap) {
+        Ui.choice(this,
+                getString(R.string.restore_mode_title),
+                getString(R.string.restore_mode_message, Backup.describe(snap)),
+                getString(R.string.restore_mode_clear),
+                () -> applyBackup(snap, true),
+                getString(R.string.restore_mode_merge),
+                () -> applyBackup(snap, false));
+    }
+
+    /** Whole-app restore: 设置、清单页偏好、Token、检测状态和清单一起回来。 */
+    private void applyBackup(Backup.Snapshot snap, boolean clearFirst) {
         boolean settingsRestored = Backup.applySettings(this, snap);
-        Merge.Plan plan = snap.tracked == null ? null : previewMerge(snap.tracked);
+        if (clearFirst) {
+            // 先落一次空列表，避免中途失败留下「清了一半」的中间态。
+            allItems.clear();
+            TrackStore.save(this, allItems);
+        }
+        Merge.Plan plan = (snap.tracked == null || clearFirst) ? null : previewMerge(snap.tracked);
         int[] counts = snap.tracked == null ? new int[]{0, 0, 0} : commitImport(snap.tracked, true);
+        int runState = Backup.applyRunState(allItems, snap.runState);
+        if (runState > 0) {
+            TrackStore.save(this, allItems);
+            adapter.notifyDataSetChanged();
+        }
         settings = Settings.load(this);
         sortMode = settings.sortMode;
         orderAsc = settings.orderAsc;
@@ -991,14 +1011,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         setState(settingsRestored ? getString(R.string.restore_settings_applied) : "配置已恢复");
         String message = getString(R.string.restore_done, Backup.describe(snap),
                 counts[0], counts[1]);
-        // 恢复一定覆盖，但覆盖了哪几条要说得出来，否则「怎么变了个名字」无从追。
+        // 覆盖了哪几条要说得出来，否则「怎么变了个名字」无从追。
         if (plan != null && plan.hasConflicts()) {
             message += " · " + getString(R.string.restore_overwrite, plan.changed.size())
                     + "：" + plan.conflictNames(3);
         }
         toast(message);
-        // 主题与清单页偏好都是构建时读的，改了就得重建界面；只换设置不重建会「看着没变」。
-        if (settingsRestored && (!beforeMode.equals(settings.displayMode) || forkMode)) {
+        // 主题、清单页偏好、Fork 页缓存都是构建时读的，改了就得重建界面。
+        if (settingsRestored || snap.pane != null) {
             main.postDelayed(new Runnable() {
                 @Override
                 public void run() {

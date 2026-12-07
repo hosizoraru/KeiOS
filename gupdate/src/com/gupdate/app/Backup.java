@@ -8,7 +8,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +40,13 @@ final class Backup {
         boolean hasToken;
         JSONObject pane;
         ImportParser.Result tracked;
+        /** 上次检测时间与检测历史；老备份没有这两块，has* 为 false。 */
+        long lastCheck;
+        boolean hasLastCheck;
+        String historyText = "";
+        boolean hasHistory;
+        /** 每条的上次检测结果（版本号、Assets、失败原因），按 id 覆盖回去。 */
+        List<TrackedItem> runState;
         String versionName = "";
         int versionCode;
         long exportedAtMillis;
@@ -73,6 +82,9 @@ final class Backup {
                 .format(new Date()));
         root.put("settings", readObject(prefs.getString(KEY_SETTINGS, "")));
         root.put("tracked", Exporter.buildObject(items, localTypes));
+        // 检测状态另放一块：last_check / history / 每条上次结果。清单本身仍走 tracked，
+        // 这样备份文件丢进「只认清单」的旧版本里也能退化成一次普通导入。
+        root.put("state", buildState(context, items));
 
         // 只有真的有 token 才写；没写等于「这次备份不涉及 token」，恢复时不会把本机已有的清掉。
         String token = prefs.getString(KEY_TOKEN, "");
@@ -85,9 +97,27 @@ final class Backup {
         paneJson.put("sortAsc", pane.getBoolean("sortAsc", true));
         paneJson.put("kinds", pane.getString("kinds", ""));
         paneJson.put("selected", new JSONArray(pane.getStringSet("selected", new HashSet<String>())));
+        // Fork 页的列表缓存与上次刷新时间：不带上，恢复后那一页要重新拉一次才有内容。
+        paneJson.put("forks", pane.getString("forks", ""));
+        paneJson.put("lastAt", pane.getLong("lastAt", 0L));
         root.put("forkPane", paneJson);
 
         return root.toString(2);
+    }
+
+    private static JSONObject buildState(Context context, List<TrackedItem> items)
+            throws Exception {
+        JSONObject state = new JSONObject();
+        state.put("lastCheck", TrackStore.lastCheckedAt(context));
+        JSONArray history = new JSONArray();
+        for (String line : TrackStore.history(context)) history.put(line);
+        state.put("history", history);
+        // 整条 TrackedItem 存进来：定义字段与 tracked 块重复，但换机恢复后版本号、Assets、
+        // 失败原因能立刻显示，不用等第一轮检测。
+        JSONArray rows = new JSONArray();
+        for (TrackedItem item : items) rows.put(item.toJson());
+        state.put("items", rows);
+        return state;
     }
 
     static String fileName() {
@@ -113,6 +143,35 @@ final class Backup {
             snap.hasToken = true;
         }
         snap.pane = root.optJSONObject("forkPane");
+        JSONObject state = root.optJSONObject("state");
+        if (state != null) {
+            if (state.has("lastCheck")) {
+                snap.lastCheck = state.optLong("lastCheck", 0L);
+                snap.hasLastCheck = true;
+            }
+            JSONArray history = state.optJSONArray("history");
+            if (history != null) {
+                StringBuilder joined = new StringBuilder();
+                for (int i = 0; i < history.length(); i++) {
+                    String line = history.optString(i, "").trim();
+                    if (line.isEmpty()) continue;
+                    if (joined.length() > 0) joined.append('\n');
+                    joined.append(line);
+                }
+                snap.historyText = joined.toString();
+                snap.hasHistory = true;
+            }
+            JSONArray rows = state.optJSONArray("items");
+            if (rows != null) {
+                snap.runState = new ArrayList<>();
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row == null) continue;
+                    TrackedItem saved = TrackedItem.fromJson(row);
+                    if (saved.checkedAt > 0 || !saved.error.isEmpty()) snap.runState.add(saved);
+                }
+            }
+        }
         JSONObject tracked = root.optJSONObject("tracked");
         if (tracked != null) snap.tracked = ImportParser.parse(tracked.toString());
         return snap;
@@ -129,6 +188,12 @@ final class Backup {
         if (snap.hasToken) {
             TrackStore.setToken(context, snap.token);
         }
+        if (snap.hasLastCheck || snap.hasHistory) {
+            SharedPreferences.Editor edit = Prefs.app(context).edit();
+            if (snap.hasLastCheck) edit.putLong("last_check", snap.lastCheck);
+            if (snap.hasHistory) edit.putString("history", snap.historyText);
+            edit.apply();
+        }
         JSONObject pane = snap.pane;
         if (pane != null) {
             SharedPreferences.Editor edit = context
@@ -139,6 +204,8 @@ final class Backup {
             if (pane.has("sortTargets")) edit.putInt("sortTargets", pane.optInt("sortTargets", 0));
             if (pane.has("sortAsc")) edit.putBoolean("sortAsc", pane.optBoolean("sortAsc", true));
             if (pane.has("kinds")) edit.putString("kinds", pane.optString("kinds", ""));
+            if (pane.has("forks")) edit.putString("forks", pane.optString("forks", ""));
+            if (pane.has("lastAt")) edit.putLong("lastAt", pane.optLong("lastAt", 0L));
             JSONArray selected = pane.optJSONArray("selected");
             if (selected != null) {
                 Set<String> keys = new HashSet<>();
@@ -152,6 +219,39 @@ final class Backup {
             edit.apply();
         }
         return restored;
+    }
+
+    /**
+     * 把备份里的「上次检测结果」按 id 盖回当前列表。定义字段已经在导入时定好了，
+     * 这里只搬检测结果，不动 owner / repo / 忽略 tag。
+     *
+     * @return 实际盖回的条数
+     */
+    static int applyRunState(List<TrackedItem> live, List<TrackedItem> stored) {
+        if (stored == null || stored.isEmpty()) return 0;
+        Map<String, TrackedItem> byId = new HashMap<>();
+        for (TrackedItem item : live) byId.put(item.id, item);
+        int applied = 0;
+        for (TrackedItem saved : stored) {
+            TrackedItem target = byId.get(saved.id);
+            if (target == null) continue;
+            target.checkedAt = saved.checkedAt;
+            target.latestTag = saved.latestTag;
+            target.latestUrl = saved.latestUrl;
+            target.latestPublishedDate = saved.latestPublishedDate;
+            target.latestBody = saved.latestBody;
+            target.latestPreTag = saved.latestPreTag;
+            target.latestPreUrl = saved.latestPreUrl;
+            target.assets = saved.assets;
+            target.latestRunId = saved.latestRunId;
+            target.latestRunUrl = saved.latestRunUrl;
+            target.latestRunDate = saved.latestRunDate;
+            target.lastSeenRunId = saved.lastSeenRunId;
+            target.newBuild = saved.newBuild;
+            target.error = saved.error;
+            applied++;
+        }
+        return applied;
     }
 
     static String describe(Snapshot snap) {
