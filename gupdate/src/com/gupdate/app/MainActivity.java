@@ -531,6 +531,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             adapter.notifyDataSetChanged();
             updateHeader();
             installFlow.resumeAfterPermission();
+            installFlow.resumeStoredInstall();
         }
     }
 

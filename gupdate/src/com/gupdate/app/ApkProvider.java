@@ -29,6 +29,49 @@ public final class ApkProvider extends ContentProvider {
         return context.getExternalFilesDir("apk");
     }
 
+    /**
+     * 私有目录里的安装包越攒越多（每版一个），这里只留最近 {@code keep} 个、30 天内的，
+     * 顺带清掉一天前失败的 {@code .part}。返回删掉的字节数，便于调试面板显示。
+     */
+    static long cleanOld(android.content.Context context, int keep, File... protect) {
+        File dir = dirFor(context);
+        if (dir == null) return 0L;
+        File[] files = dir.listFiles();
+        if (files == null) return 0L;
+        java.util.Set<String> kept = new java.util.HashSet<>();
+        if (protect != null) {
+            for (File one : protect) {
+                if (one != null) kept.add(one.getAbsolutePath());
+            }
+        }
+        java.util.List<File> apks = new java.util.ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (File one : files) {
+            if (!one.isFile()) continue;
+            String name = one.getName();
+            if (name.endsWith(".part")) {
+                if (now - one.lastModified() > 24L * 60 * 60 * 1000) {
+                    //noinspection ResultOfMethodCallIgnored
+                    one.delete();
+                }
+                continue;
+            }
+            apks.add(one);
+        }
+        apks.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        long freed = 0L;
+        for (int i = 0; i < apks.size(); i++) {
+            File one = apks.get(i);
+            if (kept.contains(one.getAbsolutePath())) continue;
+            boolean tooMany = i >= Math.max(1, keep);
+            boolean tooOld = now - one.lastModified() > 30L * 24 * 60 * 60 * 1000;
+            if (!tooMany && !tooOld) continue;
+            long size = one.length();
+            if (one.delete()) freed += size;
+        }
+        return freed;
+    }
+
     @Override
     public boolean onCreate() {
         return true;

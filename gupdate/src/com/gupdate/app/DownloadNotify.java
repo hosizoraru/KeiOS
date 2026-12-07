@@ -8,8 +8,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
+import android.app.DownloadManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,11 +32,61 @@ final class DownloadNotify {
     static final String ACTION_CANCEL = "com.gupdate.app.CANCEL_DOWNLOAD";
     /** 岛上的「关闭」：下载已结束，只收通知。 */
     static final String ACTION_CLOSE = "com.gupdate.app.CLOSE_DOWNLOAD";
+    /** 取消系统下载器里的那条（自带 Token 那条走 {@link #ACTION_CANCEL}）。 */
+    static final String ACTION_CANCEL_DM = "com.gupdate.app.CANCEL_DM";
+    static final String EXTRA_ID = "dm_id";
+
+    /** 系统下载器那条路的轮询器；同一时刻只跟一条，多任务交给 DownloadManager 自己排队。 */
+    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+    private static Runnable watcher;
+
+    /**
+     * 让 DownloadManager 的下载也有一条自己的进度通知。
+     *
+     * <p>它的系统通知只有「正在下载」一个笼统状态，取消了也看不出进度；这里每 500ms 查一次
+     * 队列，喂同一套通知与超级岛，两条下载路径的观感就一致了。结束状态仍由完成广播负责，
+     * 这里只负责把它收掉。
+     */
+    static void watch(final Context context, final long id, final String name) {
+        stopWatch();
+        final Context app = context.getApplicationContext();
+        watcher = new Runnable() {
+            @Override
+            public void run() {
+                long[] state = DownloadHelper.progress(app, id);
+                long status = state[0];
+                long done = state[1];
+                long total = state[2];
+                if (status == DownloadManager.STATUS_SUCCESSFUL
+                        || status == DownloadManager.STATUS_FAILED) {
+                    watcher = null;
+                    return;
+                }
+                if (done > 0 || total > 0) {
+                    progress(app, name, Math.max(0L, done), Math.max(0L, total), id);
+                }
+                if (watcher == this) HANDLER.postDelayed(this, 500L);
+            }
+        };
+        HANDLER.postDelayed(watcher, 500L);
+    }
+
+    static void stopWatch() {
+        if (watcher != null) {
+            HANDLER.removeCallbacks(watcher);
+            watcher = null;
+        }
+    }
 
     private DownloadNotify() {
     }
 
     static boolean progress(Context context, String name, long done, long total) {
+        return progress(context, name, done, total, DownloadHelper.NOT_OURS);
+    }
+
+    /** {@code dmId > 0} 表示这是系统下载器那条：取消按钮要撤它，而不是置本地标记。 */
+    static boolean progress(Context context, String name, long done, long total, long dmId) {
         Notification.Builder builder = builder(context, "正在下载 · " + shortName(name));
         String text;
         int percent = 0;
@@ -53,8 +106,9 @@ final class DownloadNotify {
                 .setAutoCancel(false)
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(context, R.drawable.ic_close),
-                        "取消", cancelIntent(context)).build());
-        addIsland(context, builder, name, done, total, true, null);
+                        "取消", dmId > 0 ? cancelDmIntent(context, dmId) : cancelIntent(context))
+                        .build());
+        addIsland(context, builder, name, done, total, true, null, dmId);
         return post(context, builder);
     }
 
@@ -64,7 +118,7 @@ final class DownloadNotify {
                 .setContentText("点按回到 G-Update 安装")
                 .setOngoing(false)
                 .setAutoCancel(true);
-        addIsland(context, builder, name, 0, 0, false, null);
+        addIsland(context, builder, name, 0, 0, false, null, DownloadHelper.NOT_OURS);
         post(context, builder);
     }
 
@@ -73,7 +127,7 @@ final class DownloadNotify {
                 .setContentText(error == null || error.isEmpty() ? "稍后再试" : error)
                 .setOngoing(false)
                 .setAutoCancel(true);
-        addIsland(context, builder, name, 0, 0, false, error);
+        addIsland(context, builder, name, 0, 0, false, error, DownloadHelper.NOT_OURS);
         post(context, builder);
     }
 
@@ -137,6 +191,14 @@ final class DownloadNotify {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    private static PendingIntent cancelDmIntent(Context context, long id) {
+        Intent intent = new Intent(context, GUpdateNotifyReceiver.class);
+        intent.setAction(ACTION_CANCEL_DM);
+        intent.putExtra(EXTRA_ID, id);
+        return PendingIntent.getBroadcast(context, 4, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
     private static PendingIntent closeIntent(Context context) {
         Intent intent = new Intent(context, GUpdateNotifyReceiver.class);
         intent.setAction(ACTION_CLOSE);
@@ -157,16 +219,17 @@ final class DownloadNotify {
      * 百分比、右侧文案换成「下载中 / 完成 / 失败」。检测正在跑时不发——岛上只能站一个。
      */
     private static void addIsland(Context context, Notification.Builder builder, String name,
-                                  long done, long total, boolean running, String error) {
+                                  long done, long total, boolean running, String error,
+                                  long dmId) {
         if (!Settings.load(context).superIsland) return;
         if (GUpdateNotify.running) return;
         if (!GUpdateNotify.canUseSuperIsland(context)) return;
-        Bundle extras = islandExtras(context, name, done, total, running, error);
+        Bundle extras = islandExtras(context, name, done, total, running, error, dmId);
         if (extras != null) builder.addExtras(extras);
     }
 
     private static Bundle islandExtras(Context context, String name, long done, long total,
-                                       boolean running, String error) {
+                                       boolean running, String error, long dmId) {
         try {
             Settings settings = Settings.load(context);
             String accent = !running ? (error == null ? COLOR_SUCCESS : COLOR_DANGER)
@@ -192,7 +255,8 @@ final class DownloadNotify {
             Notification.Action stop = new Notification.Action.Builder(
                     Icon.createWithResource(context, R.drawable.ic_close),
                     running ? "取消" : "关闭",
-                    running ? cancelIntent(context) : closeIntent(context)).build();
+                    running ? (dmId > 0 ? cancelDmIntent(context, dmId) : cancelIntent(context))
+                            : closeIntent(context)).build();
             Bundle actions = new Bundle();
             actions.putParcelable("key_action_open", open);
             actions.putParcelable("key_action_stop", stop);

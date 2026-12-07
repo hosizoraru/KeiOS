@@ -18,6 +18,13 @@ public final class GUpdateNotifyReceiver extends BroadcastReceiver {
             TokenFetch.cancel();
             return;
         }
+        if (DownloadNotify.ACTION_CANCEL_DM.equals(intent.getAction())) {
+            long id = intent.getLongExtra(DownloadNotify.EXTRA_ID, DownloadHelper.NOT_OURS);
+            DownloadHelper.cancel(context, id);
+            DownloadNotify.stopWatch();
+            DownloadNotify.clear(context);
+            return;
+        }
         if (DownloadNotify.ACTION_CLOSE.equals(intent.getAction())) {
             DownloadNotify.clear(context);
         }

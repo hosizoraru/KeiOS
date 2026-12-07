@@ -14,6 +14,8 @@ final class TrackedItem {
         String name = "";
         long size = 0L;
         String url = "";
+        /** GitHub 现在给每个资产算的 sha256（形如 {@code sha256:abcd…}），下完拿它验一遍。 */
+        String digest = "";
     }
 
     String id = "";
@@ -116,6 +118,9 @@ final class TrackedItem {
             entry.put("name", asset.name);
             entry.put("size", asset.size);
             entry.put("url", asset.url);
+            if (asset.digest != null && !asset.digest.isEmpty()) {
+                entry.put("digest", asset.digest);
+            }
             assetArray.put(entry);
         }
         o.put("assets", assetArray);
@@ -158,6 +163,7 @@ final class TrackedItem {
                 asset.name = entry.optString("name");
                 asset.size = entry.optLong("size", 0L);
                 asset.url = entry.optString("url");
+                asset.digest = entry.optString("digest");
                 item.assets.add(asset);
             }
         }

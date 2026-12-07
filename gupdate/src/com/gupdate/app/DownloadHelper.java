@@ -84,7 +84,7 @@ final class DownloadHelper {
         return false;
     }
 
-    private static File downloadedFile(String assetName) {
+    static File downloadedFile(String assetName) {
         File dir = new File(Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS), FOLDER);
         return new File(dir, safeName(assetName));
@@ -177,6 +177,115 @@ final class DownloadHelper {
         } finally {
             if (cursor != null) cursor.close();
         }
+    }
+
+    /**
+     * {@code {status, done, total}} for one queued download; status is DownloadManager's own
+     * constant, done/total are bytes and are -1 when the system has not decided yet.
+     */
+    static long[] progress(Context context, long id) {
+        long[] out = {-1L, -1L, -1L};
+        if (id == NOT_OURS) return out;
+        DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) return out;
+        android.database.Cursor cursor = null;
+        try {
+            cursor = manager.query(new DownloadManager.Query().setFilterById(id));
+            if (cursor == null || !cursor.moveToFirst()) return out;
+            out[0] = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            out[1] = cursor.getLong(cursor.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            out[2] = cursor.getLong(cursor.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return out;
+    }
+
+    /**
+     * GitHub 给每个资产发的 {@code sha256:…}。没给（老版本 API、atom 回退）就当通过——
+     * 验不了不等于坏了，签名和 minSdk 那两道仍在后面。
+     */
+    static boolean matchesDigest(File file, String digest) {
+        if (file == null || !file.isFile()) return false;
+        String value = digest == null ? "" : digest.trim();
+        if (value.isEmpty()) return true;
+        int colon = value.indexOf(':');
+        String algorithm = colon > 0 ? value.substring(0, colon) : "sha256";
+        String expected = colon > 0 ? value.substring(colon + 1) : value;
+        if (!"sha256".equalsIgnoreCase(algorithm) || expected.isEmpty()) return true;
+        java.io.InputStream input = null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            input = new java.io.FileInputStream(file);
+            byte[] chunk = new byte[65536];
+            int read;
+            while ((read = input.read(chunk)) > 0) md.update(chunk, 0, read);
+            byte[] out = md.digest();
+            StringBuilder hex = new StringBuilder(out.length * 2);
+            for (byte b : out) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString().equalsIgnoreCase(expected);
+        } catch (Exception error) {
+            return true;
+        } finally {
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 取消队列里那条，系统通知也跟着撤。 */
+    static boolean cancel(Context context, long id) {
+        if (id == NOT_OURS) return false;
+        DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) return false;
+        try {
+            manager.remove(id);
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    /** Download/G-Update 里同样只留最近几个，别让每个版本的安装包都躺着。 */
+    static long cleanOld(Context context, int keep, File... protect) {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), FOLDER);
+        File[] files = dir.listFiles();
+        if (files == null) return 0L;
+        java.util.List<File> apks = new java.util.ArrayList<>();
+        java.util.Set<String> kept = new java.util.HashSet<>();
+        if (protect != null) {
+            for (File one : protect) {
+                if (one != null) kept.add(one.getAbsolutePath());
+            }
+        }
+        for (File one : files) {
+            if (one.isFile() && one.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                apks.add(one);
+            }
+        }
+        apks.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        long now = System.currentTimeMillis();
+        long freed = 0L;
+        for (int i = 0; i < apks.size(); i++) {
+            File one = apks.get(i);
+            if (kept.contains(one.getAbsolutePath())) continue;
+            boolean tooMany = i >= Math.max(1, keep);
+            boolean tooOld = now - one.lastModified() > 30L * 24 * 60 * 60 * 1000;
+            if (!tooMany && !tooOld) continue;
+            long size = one.length();
+            if (one.delete()) freed += size;
+        }
+        return freed;
     }
 
     static boolean install(Context context, long id) {

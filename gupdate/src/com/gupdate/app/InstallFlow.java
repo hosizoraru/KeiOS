@@ -69,10 +69,24 @@ final class InstallFlow {
                         DownloadHelper.NOT_OURS);
                 Pending done = pending.remove(id);
                 if (done == null) return;
+                DownloadNotify.stopWatch();
                 if (!DownloadHelper.isFinished(act, id)) {
+                    DownloadNotify.failed(act, done.asset == null ? "" : done.asset.name,
+                            "系统下载器报告失败");
                     toast("下载失败：" + done.label);
                     return;
                 }
+                DownloadNotify.finished(act, done.asset == null ? "" : done.asset.name);
+                File landed = DownloadHelper.downloadedFile(
+                        done.asset == null ? "" : done.asset.name);
+                if (done.asset != null && !DownloadHelper.matchesDigest(landed, done.asset.digest)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    landed.delete();
+                    DownloadNotify.failed(act, done.asset.name, "文件校验不通过，已删除");
+                    toast("文件校验不通过，已删除，请再下一次");
+                    return;
+                }
+                DownloadHelper.cleanOld(act, 3, landed);
                 offerInstall(done, id);
             }
         };
@@ -93,6 +107,7 @@ final class InstallFlow {
     }
 
     void detach() {
+        DownloadNotify.stopWatch();
         if (receiver == null) return;
         try {
             act.unregisterReceiver(receiver);
@@ -152,7 +167,9 @@ final class InstallFlow {
         }
         pending.put(id,
                 new Pending(item.displayName() + " · " + Format.size(asset.size), item, asset));
-        toast("已加入下载，完成后会提示安装");
+        // 系统下载器有自己的通知，但只有一个笼统状态；再发一条带百分比的，两条路就一致了
+        DownloadNotify.watch(act, id, asset.name == null ? "" : asset.name);
+        toast("已加入下载，进度看通知栏");
     }
 
     /** 权限弹窗回来后要不要接着下：只有确实记着一条没做完的才续。 */
@@ -170,6 +187,28 @@ final class InstallFlow {
         download(item, asset);
     }
 
+    /**
+     * 回前台补装：上次下完但界面已经没了，那条记录还躺在盘上。装过、删过、放太久都清掉。
+     */
+    void resumeStoredInstall() {
+        PendingStore.Record record = PendingStore.load(act);
+        if (record == null) return;
+        if (!record.usable()) {
+            PendingStore.clear(act);
+            File stale = record.file();
+            if (stale != null && stale.isFile()) {
+                //noinspection ResultOfMethodCallIgnored
+                stale.delete();
+            }
+            return;
+        }
+        PendingStore.clear(act);
+        InstallFlow.Pending one = new Pending(
+                record.label == null || record.label.isEmpty() ? record.assetName : record.label,
+                null, null, record.file());
+        offerInstall(one, DownloadHelper.NOT_OURS);
+    }
+
     // ------------------------------------------------------------------ 下载完成
 
     /** 带 Token 的下载：自己拉流，落在应用私有目录，装的时候经 ApkProvider 交出去。 */
@@ -181,7 +220,12 @@ final class InstallFlow {
         // 这条路由自己拉流，系统 DownloadManager 的通知不会出现，进度得自己发一条；
         // 发不出去（通知权限没开）就直说，免得又是一次「点了没反应」。
         boolean shown = DownloadNotify.progress(act, name, 0, declared);
-        toast(shown ? "已开始下载，进度看通知栏" : "已开始下载，但通知权限没开，看不到进度");
+        boolean queued = TokenFetch.busy();
+        if (queued) {
+            toast("已排队，前一个下完自动开始");
+        } else {
+            toast(shown ? "已开始下载，进度看通知栏" : "已开始下载，但通知权限没开，看不到进度");
+        }
         TokenFetch.start(act, item, asset, token,
                 (done, total) -> DownloadNotify.progress(act, name, done,
                         total > 0 ? total : declared),
@@ -196,8 +240,21 @@ final class InstallFlow {
                         toast("下载失败：" + error);
                         return;
                     }
+                    if (!DownloadHelper.matchesDigest(file, asset.digest)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                        DownloadNotify.failed(act, name, "文件校验不通过，已删除");
+                        toast("文件校验不通过，已删除，请再下一次");
+                        return;
+                    }
                     DownloadNotify.finished(act, name);
+                    // 先落盘再弹框：界面这时可能已经没了，回来还得靠这条记录补装
+                    PendingStore.save(act, file, label, item, asset);
+                    ApkProvider.cleanOld(act, 3, file);
+                    if (act.isFinishing() || act.isDestroyed()) return;
                     offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
+                    // 弹框已经出来了，盘上那条记录就没用了；用户不装也不会下次再弹
+                    PendingStore.clear(act);
                 });
     }
 

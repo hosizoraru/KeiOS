@@ -43,6 +43,9 @@ final class TokenFetch {
     private static final int TIMEOUT_READ = 60000;
 
     private static boolean busy;
+    private static final Object LOCK = new Object();
+    private static final java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
+    private static final int MAX_QUEUE = 3;
     /** 只有一条下载在跑（busy 保证），进度出口和取消标记放这里就够。 */
     private static volatile Step step;
     private static volatile boolean cancelled;
@@ -61,6 +64,9 @@ final class TokenFetch {
     /**
      * Runs on a background thread and reports back on the main thread. {@code item} is only read
      * for its owner/repo pair, to look the asset up by API when the plain URL is refused.
+     *
+     * <p>同时点两个不再直接报「上一个还没结束」：第二个进队列，前一个收尾后接着跑。一次一条
+     * 是有意的——GitHub 的资产直链对并发并不友好，而用户看到的是「排队中」而不是「失败」。
      */
     static void start(final Context context, final TrackedItem item, final TrackedItem.Asset asset,
                       final String token, final Step progress, final Done done) {
@@ -72,22 +78,41 @@ final class TokenFetch {
             done.onDone(null, "没有 Token");
             return;
         }
-        if (busy) {
-            done.onDone(null, "上一个下载还没结束");
-            return;
-        }
-        busy = true;
-        cancelled = false;
-        step = progress;
         final Context app = context.getApplicationContext();
         final String raw = token.trim();
+        synchronized (LOCK) {
+            if (busy || !queue.isEmpty()) {
+                if (queue.size() >= MAX_QUEUE) {
+                    done.onDone(null, "下载队列已满，等手上这些下完再点");
+                    return;
+                }
+                queue.add(new Runnable() {
+                    @Override
+                    public void run() {
+                        download(app, item, asset, raw, progress, done);
+                    }
+                });
+                // 排队中：进度等轮到自己再接管，这里不碰共享的 step
+                return;
+            }
+            busy = true;
+        }
+        download(app, item, asset, raw, progress, done);
+    }
+
+    /** 真正的下载体：最多试两次，第二次从断点续。 */
+    private static void download(final Context app, final TrackedItem item,
+                            final TrackedItem.Asset asset, final String token,
+                            final Step progress, final Done done) {
+        step = progress;
+        cancelled = false;
         new Thread(new Runnable() {
             @Override
             public void run() {
                 File file = null;
                 String error = null;
                 try {
-                    file = fetch(app, item, asset, raw);
+                    file = attempt(app, item, asset, token);
                 } catch (Exception failure) {
                     error = explain(failure);
                 } finally {
@@ -102,8 +127,51 @@ final class TokenFetch {
                         done.onDone(result, message);
                     }
                 });
+                pump();
             }
         }, "gupdate-fetch").start();
+    }
+
+    /** 网络抖动值得再试一次；4xx、取消、超限不重试。 */
+    private static File attempt(Context context, TrackedItem item, TrackedItem.Asset asset,
+                                String token) throws Exception {
+        Exception last = null;
+        for (int round = 0; round < 2; round++) {
+            try {
+                return fetch(context, item, asset, token);
+            } catch (Exception failure) {
+                last = failure;
+                if (!retryable(failure) || cancelled) throw failure;
+            }
+        }
+        throw last == null ? new IOException("下载失败") : last;
+    }
+
+    private static boolean retryable(Exception failure) {
+        String message = failure.getMessage() == null ? "" : failure.getMessage();
+        if (message.contains("已取消") || message.contains("超过上限")
+                || message.contains("HTTP 4") || message.contains("HTTP 5")) {
+            return false;
+        }
+        return failure instanceof IOException;
+    }
+
+    private static void pump() {
+        final Runnable next;
+        synchronized (LOCK) {
+            next = queue.poll();
+            if (next == null) {
+                busy = false;
+                return;
+            }
+            busy = true;
+        }
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                next.run();
+            }
+        });
     }
 
     private static File fetch(Context context, TrackedItem item, TrackedItem.Asset asset,
@@ -123,24 +191,36 @@ final class TokenFetch {
             // private repository, where that link is only valid inside a browser session. Ask the
             // API which asset it is instead, then fetch it with the token attached.
             code = byApi(item, asset, token, part);
-            if (code != 200) throw new IOException("下载失败 HTTP " + code);
-            code = 200;
         }
-        if (code != 200) throw new IOException("下载失败 HTTP " + code);
+        if (!served(code)) throw new IOException("下载失败 HTTP " + code);
         if (target.exists() && !target.delete()) throw new IOException("无法覆盖旧文件");
         if (!part.renameTo(target)) throw new IOException("无法保存文件");
         return target;
     }
 
-    /** 200 when the URL served the bytes itself; throws {@link Refused} when it did not. */
+    /** 200 表示从头给的，206 表示接着已有片段续传；其它状态都交给 {@link Refused}。 */
+    private static boolean served(int code) {
+        return code == 200 || code == 206;
+    }
+
+    /** 200/206 when the URL served the bytes itself; throws {@link Refused} when it did not. */
     private static int direct(String url, String token, File part) throws IOException {
+        long offset = part.exists() ? part.length() : 0L;
         HttpURLConnection connection = open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("Authorization", "Bearer " + token);
         connection.setRequestProperty("Accept", "application/octet-stream");
+        if (offset > 0) {
+            connection.setRequestProperty("Range", "bytes=" + offset + "-");
+        }
         int code = connection.getResponseCode();
+        if (code == 206) {
+            dump(connection, part, offset);
+            return 206;
+        }
         if (code == 200) {
-            dump(connection, part);
+            // 服务端不理 Range：从头重来，旧片段作废
+            dump(connection, part, 0);
             return 200;
         }
         connection.disconnect();
@@ -187,7 +267,7 @@ final class TokenFetch {
                 return plain(next, part);
             }
             if (code == 200) {
-                dump(connection, part);
+                dump(connection, part, 0);
                 return 200;
             }
         } finally {
@@ -197,12 +277,20 @@ final class TokenFetch {
     }
 
     private static int plain(String url, File part) throws IOException {
+        long offset = part.exists() ? part.length() : 0L;
         HttpURLConnection connection = open(url);
         connection.setRequestProperty("Accept", "application/octet-stream");
+        if (offset > 0) {
+            connection.setRequestProperty("Range", "bytes=" + offset + "-");
+        }
         try {
             int code = connection.getResponseCode();
+            if (code == 206) {
+                dump(connection, part, offset);
+                return 206;
+            }
             if (code != 200) return code;
-            dump(connection, part);
+            dump(connection, part, 0);
             return 200;
         } finally {
             connection.disconnect();
@@ -217,18 +305,24 @@ final class TokenFetch {
         return connection;
     }
 
-    private static void dump(HttpURLConnection connection, File part) throws IOException {
+    /**
+     * 把响应写进 {@code part}。{@code offset > 0} 表示这是续传：追加写，进度从已有字节起算。
+     * 中途失败不删片段，留给下一次 Range 接着要——真放弃了再由 {@link ApkProvider#cleanOld} 收尸。
+     */
+    private static void dump(HttpURLConnection connection, File part, long offset)
+            throws IOException {
         long length = connection.getContentLengthLong();
-        if (length > MAX_BYTES) {
-            throw new IOException("文件 " + (length / 1024 / 1024) + " MB，超过上限");
+        long expected = length > 0 ? length + offset : -1L;
+        if (expected > MAX_BYTES) {
+            throw new IOException("文件 " + (expected / 1024 / 1024) + " MB，超过上限");
         }
         InputStream input = connection.getInputStream();
-        OutputStream output = new FileOutputStream(part);
+        OutputStream output = new FileOutputStream(part, offset > 0);
         byte[] chunk = new byte[65536];
-        long total = 0;
+        long total = offset;
         long lastAt = 0;
         try {
-            report(0, length);
+            report(total, expected);
             int read;
             while ((read = input.read(chunk)) > 0) {
                 total += read;
@@ -237,21 +331,21 @@ final class TokenFetch {
                 output.write(chunk, 0, read);
                 long now = SystemClock.elapsedRealtime();
                 // 通知栏一秒刷几十次没有意义，250ms 一帧足够看出在动。
-                if (lastAt == 0 || now - lastAt >= 250 || (length > 0 && total >= length)) {
+                if (lastAt == 0 || now - lastAt >= 250 || (expected > 0 && total >= expected)) {
                     lastAt = now;
-                    report(total, length);
+                    report(total, expected);
                 }
             }
             output.flush();
-            report(total, length > 0 ? length : total);
+            report(total, expected > 0 ? expected : total);
         } finally {
             try {
                 output.close();
             } catch (Exception ignored) {
             }
             input.close();
-            // 取消或中途断开都要把半成品删掉，否则下次会留一堆 .part。
-            if (cancelled || (length > 0 && total < length)) {
+            // 取消就作废；其它中断保留片段，重试时续传
+            if (cancelled) {
                 //noinspection ResultOfMethodCallIgnored
                 part.delete();
             }

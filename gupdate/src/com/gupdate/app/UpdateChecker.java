@@ -532,6 +532,7 @@ final class UpdateChecker {
             asset.name = name;
             asset.size = entry.optLong("size", 0L);
             asset.url = url;
+            asset.digest = entry.optString("digest", "");
             assets.add(asset);
         }
         return assets;
