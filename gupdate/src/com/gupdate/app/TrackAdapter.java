@@ -48,6 +48,8 @@ final class TrackAdapter extends BaseAdapter {
     private final Set<String> expanded = new HashSet<>();
     private boolean selectionMode;
     private Set<String> selected = new HashSet<>();
+    /** 资产列表「展开全部」的条目 id。原先那行文字写着展开，点了却跳浏览器，现在就地展开。 */
+    private final Set<String> assetsOpen = new HashSet<>();
     private final Map<String, Drawable> iconCache = new HashMap<>();
     private final Map<String, String> versionCache = new HashMap<>();
     private final PackageManager pm;
@@ -252,20 +254,25 @@ final class TrackAdapter extends BaseAdapter {
         }
 
         int best = AssetPicker.recommend(item, item.packageName);
-        int limit = Math.min(item.assets.size(), 6);
+        boolean showAll = assetsOpen.contains(item.id);
+        int limit = showAll ? item.assets.size() : Math.min(item.assets.size(), 6);
         for (int i = 0; i < limit; i++) {
             boolean highlight = i == best && isApk(item.assets.get(i));
             container.addView(assetRow(item, item.assets.get(i), highlight), assetRowParams());
         }
-        if (item.assets.size() > limit) {
+        if (item.assets.size() > 6) {
             TextView more = new TextView(context);
-            more.setText(context.getString(R.string.asset_more, item.assets.size() - limit));
+            more.setText(showAll ? context.getString(R.string.asset_less)
+                    : context.getString(R.string.asset_more, item.assets.size() - 6));
             more.setTextSize(12f);
             more.setTextColor(Theme.accent);
             more.setGravity(android.view.Gravity.CENTER);
             more.setBackgroundResource(R.drawable.bg_asset_row);
             more.setPadding(dp(10), dp(9), dp(10), dp(9));
-            more.setOnClickListener(v -> callback.onOpenRelease(item));
+            more.setOnClickListener(v -> {
+                if (!assetsOpen.remove(item.id)) assetsOpen.add(item.id);
+                notifyDataSetChanged();
+            });
             LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             moreParams.topMargin = dp(6);
@@ -336,15 +343,28 @@ final class TrackAdapter extends BaseAdapter {
             chips.addView(chip(context.getString(R.string.asset_recommended), true));
         }
 
-        ImageView download = new ImageView(context);
-        download.setImageResource(R.drawable.ic_download);
-        download.setImageTintList(ColorStateList.valueOf(best ? Theme.good : Theme.accent));
-        download.setPadding(dp(8), dp(8), dp(8), dp(8));
-        row.addView(download, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        // 原来整行点了是「用浏览器打开」，只有右侧小图标才是下载——APK 行这么分工很容易点错。
+        // 现在按类型分：APK 行整行就是下载，别的文件整行才是打开，按钮上也直接写字。
+        final boolean apk = isApk(asset);
+        TextView action = new TextView(context);
+        action.setText(apk ? R.string.asset_download : R.string.asset_open);
+        action.setTextSize(12f);
+        action.setTypeface(null, android.graphics.Typeface.BOLD);
+        action.setTextColor(apk ? (best ? Theme.good : Theme.accent) : Theme.textSecondary);
+        action.setGravity(android.view.Gravity.CENTER);
+        action.setBackgroundResource(apk ? R.drawable.bg_chip_green : R.drawable.bg_chip);
+        action.setPadding(dp(9), dp(3), dp(9), dp(3));
+        action.setContentDescription("下载 " + asset.name);
+        row.addView(action);
 
-        download.setContentDescription("下载 " + asset.name);
-        download.setOnClickListener(v -> callback.onDownloadAsset(item, asset));
-        row.setOnClickListener(v -> callback.onOpenAsset(item, asset));
+        action.setOnClickListener(v -> callback.onDownloadAsset(item, asset));
+        row.setOnClickListener(v -> {
+            if (apk) {
+                callback.onDownloadAsset(item, asset);
+            } else {
+                callback.onOpenAsset(item, asset);
+            }
+        });
         return row;
     }
 

@@ -187,6 +187,9 @@
     <string name="asset_count">%1$d 个文件</string>
     <string name="asset_recommended">推荐</string>
     <string name="asset_more">展开全部 %1$d 个文件</string>
+    <string name="asset_less">收起</string>
+    <string name="asset_download">下载</string>
+    <string name="asset_open">打开</string>
     <string name="menu_notify">通知与超级岛</string>
     <string name="notify_capability">本机能力</string>
     <string name="opt_super_island_desc">开启后刷新进度与结果走 HyperOS 焦点通知</string>
