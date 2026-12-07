@@ -7,7 +7,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.view.View;
 
 /**
- * The surface wash and the bottom fade, built in code instead of XML.
+ * The surface wash, built in code instead of XML.
  *
  * Both used to be shape drawables whose gradient stops pointed at theme attributes. That works on
  * AOSP, but a gradient whose colours are resolved through the theme is exactly the kind of thing
@@ -38,18 +38,6 @@ final class Backdrop {
             view.setBackground(new LayerDrawable(new Drawable[]{solid, bloom}));
         } catch (Throwable ignored) {
             view.setBackgroundColor(Theme.surface);
-        }
-    }
-
-    /** Rows dissolve into the surface at the bottom edge instead of being cut by the pill. */
-    static void fade(View view) {
-        if (view == null) return;
-        try {
-            view.setBackground(new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Color.TRANSPARENT, Theme.surface}));
-        } catch (Throwable ignored) {
-            view.setBackgroundColor(Color.TRANSPARENT);
         }
     }
 

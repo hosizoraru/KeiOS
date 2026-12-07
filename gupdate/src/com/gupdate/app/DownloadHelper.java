@@ -46,7 +46,11 @@ final class DownloadHelper {
 
     /** Inspects the APK we just downloaded into {@code Download/G-Update}. Null when unreadable. */
     static ApkInfo inspectDownload(Context context, String assetName) {
-        File file = downloadedFile(assetName);
+        return inspectFile(context, downloadedFile(assetName));
+    }
+
+    /** Same inspection for a file we fetched ourselves into the app's own directory. */
+    static ApkInfo inspectFile(Context context, File file) {
         if (file == null || !file.exists() || !file.isFile()) return null;
         try {
             PackageManager pm = context.getPackageManager();
@@ -197,7 +201,23 @@ final class DownloadHelper {
         }
     }
 
-    private static String safeName(String name) {
+    /** Hands a file we fetched ourselves (token download) to the installer. */
+    static boolean installFile(Context context, File file) {
+        if (file == null || !file.isFile()) return false;
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(ApkProvider.uriFor(file.getName()),
+                "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    static String safeName(String name) {
         String value = name == null || name.trim().isEmpty() ? "download.apk" : name.trim();
         return value.replace('/', '_').replace('\\', '_').replace(':', '_');
     }

@@ -87,24 +87,25 @@ final class GUpdateNotify {
         post(context, state);
     }
 
-    static void completed(Context context, State state) {
+    /** 返回值是"这条结果真的落到通知栏/超级岛上了"，调用方据此决定还要不要 toast。 */
+    static boolean completed(Context context, State state) {
         state.running = false;
         running = false;
-        post(context, state);
+        return post(context, state);
     }
 
-    static void failed(Context context, State state) {
+    static boolean failed(Context context, State state) {
         state.running = false;
         running = false;
         state.failed = Math.max(1, state.failed);
-        post(context, state);
+        return post(context, state);
     }
 
-    static void cancelled(Context context, State state) {
+    static boolean cancelled(Context context, State state) {
         state.running = false;
         running = false;
         state.cancelled = true;
-        post(context, state);
+        return post(context, state);
     }
 
     /** One notification per repo that has a newer release, each deep-linking to its own row. */
@@ -179,13 +180,13 @@ final class GUpdateNotify {
 
     // ------------------------------------------------------------------ build
 
-    private static void post(Context context, State state) {
+    private static boolean post(Context context, State state) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager == null) return;
+        if (manager == null) return false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && context.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 != PackageManager.PERMISSION_GRANTED) {
-            return;
+            return false;
         }
         ensureChannel(context);
 
@@ -225,8 +226,10 @@ final class GUpdateNotify {
 
         try {
             manager.notify(NOTIFICATION_ID, builder.build());
+            return true;
         } catch (SecurityException ignored) {
             // notification permission revoked between the check and the post
+            return false;
         }
     }
 

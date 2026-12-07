@@ -1391,8 +1391,18 @@ final class ForkPane {
     }
 
     private void confirmUpdate(final JSONObject repo, final String branch, final String full) {
+        String[] r = results.get(full);
+        String scale = "";
+        if (r != null && r.length > 5) {
+            int commits = toInt(r[1]);
+            int files = toInt(r[5]);
+            if (commits > 0) {
+                scale = "上游领先 " + commits + " 个提交"
+                        + (files > 0 ? "、涉及 " + files + " 个文件" : "") + "。\n\n";
+            }
+        }
         Ui.confirm(act, "快进更新 " + full,
-                "会用上游最新提交快进你的 " + branch + " 分支。\n\n"
+                scale + "会用上游最新提交快进你的 " + branch + " 分支。\n\n"
                         + "这条只在「上游有新提交、你本地没改动」时出现，不会覆盖你的提交。\n"
                         + "更新完可以直接点「打包」出包。",
                 () -> doUpdate(repo, branch, full));
@@ -1429,8 +1439,7 @@ final class ForkPane {
                 busyRepo = "";
                 actionMsg = full + " " + result;
                 render();
-                toast(result);
-                ForkNotify.result(act, "快进完成", full + " " + result);
+                if (!ForkNotify.result(act, "快进完成", full + " " + result)) toast(result);
             });
         }).start();
     }
@@ -1489,8 +1498,7 @@ final class ForkPane {
                 CheckService.stop(act);
                 actionMsg = "快进完成：成功 " + success + (failed > 0 ? "，失败 " + failed : "");
                 render();
-                toast(actionMsg);
-                ForkNotify.result(act, "批量快进完成", actionMsg);
+                if (!ForkNotify.result(act, "批量快进完成", actionMsg)) toast(actionMsg);
             });
         }).start();
     }
@@ -1545,7 +1553,7 @@ final class ForkPane {
                 busyRepo = "";
                 actionMsg = full + " " + result;
                 render();
-                toast(result);
+                if (!ForkNotify.result(act, "打包派发", full + " " + result)) toast(result);
             });
         }).start();
     }
@@ -1844,7 +1852,7 @@ final class ForkPane {
         String[] upstream = resolveUpstream(repo);
         if (upstream == null) {
             return new String[]{"unknown", "0", "0", "https://github.com/" + full,
-                    "拿不到上游仓库（可能已删除或转私有）"};
+                    "拿不到上游仓库（可能已删除或转私有）", "0"};
         }
         String basehead = branch + "..." + owner(upstream[0]) + ":" + upstream[1];
         String url = "https://github.com/" + full + "/compare/" + basehead;
@@ -1867,13 +1875,16 @@ final class ForkPane {
         }
         if (body == null) {
             return new String[]{"error", "0", "0", url,
-                    firstError == null ? "对比失败" : firstError};
+                    firstError == null ? "对比失败" : firstError, "0"};
         }
         String status = pick(body, "\"status\":\"");
-        if (status.length() == 0) return new String[]{"error", "0", "0", url, "返回内容看不懂"};
+        if (status.length() == 0) {
+            return new String[]{"error", "0", "0", url, "返回内容看不懂", "0"};
+        }
         int ahead = pickInt(body, "\"ahead_by\":");
         int behind = pickInt(body, "\"behind_by\":");
-        return new String[]{status, String.valueOf(ahead), String.valueOf(behind), url, ""};
+        return new String[]{status, String.valueOf(ahead), String.valueOf(behind), url, "",
+                String.valueOf(countFiles(body))};
     }
 
     private String[] resolveUpstream(JSONObject repo) {
@@ -2128,6 +2139,31 @@ final class ForkPane {
         int start = index + key.length();
         int end = source.indexOf('"', start);
         return end > start ? source.substring(start, end) : "";
+    }
+
+    private static int toInt(String value) {
+        if (value == null) return 0;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (Throwable error) {
+            return 0;
+        }
+    }
+
+    /** How many files the compare call reported changing — read off the payload, no extra request. */
+    private static int countFiles(String body) {
+        if (body == null) return 0;
+        int start = body.indexOf("\"files\":");
+        if (start < 0) return 0;
+        int count = 0;
+        int from = start;
+        while (count < 400) {
+            int at = body.indexOf("\"filename\":", from);
+            if (at < 0) break;
+            count++;
+            from = at + 11;
+        }
+        return count;
     }
 
     private static int pickInt(String source, String key) {

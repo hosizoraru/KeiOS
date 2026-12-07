@@ -80,17 +80,38 @@ final class ForkNotify {
         post(context, state, null);
     }
 
-    /** 只有结论没有过程的场景（批量快进、派发流水线之类）。 */
-    static void result(Context context, String title, String detail) {
+    /**
+     * 只有结论没有过程的场景（快进、派发流水线之类）。能出岛就出岛，出不了就退成一条普通通知。
+     *
+     * @return 是否真的提示出去了。true 的话调用方不要再补 toast，否则一次操作会有两种提示。
+     */
+    static boolean result(Context context, String title, String detail) {
         try {
-            if (!permitted(context)) return;
+            if (!permitted(context)) return false;
             NotificationManager manager =
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager == null) return;
+            if (manager == null) return false;
             ensureChannel(context, manager);
             Notification.Builder builder = baseBuilder(context, manager, title, detail);
+            builder.setAutoCancel(true);
+            String accent = COLOR_DONE;
+            boolean island = false;
+            try {
+                island = canUseSuperIsland(context) || Settings.load(context).islandBypass;
+                if (GUpdateNotify.running) island = false;
+            } catch (Throwable ignored) {
+            }
+            if (island) {
+                State state = new State();
+                state.total = 1;
+                state.current = 1;
+                Bundle extras = islandExtras(context, state, title, detail, accent);
+                if (extras != null) builder.addExtras(extras);
+            }
             manager.notify(NOTIFICATION_ID, builder.build());
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 

@@ -117,15 +117,25 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         final String label;
         final TrackedItem item;
         final TrackedItem.Asset asset;
+        /** 带 Token 自己下的文件；为空表示 DownloadManager 的队列里那份。 */
+        final File localFile;
+        long downloadId = DownloadHelper.NOT_OURS;
 
         Pending(String label, TrackedItem item, TrackedItem.Asset asset) {
+            this(label, item, asset, null);
+        }
+
+        Pending(String label, TrackedItem item, TrackedItem.Asset asset, File localFile) {
             this.label = label;
             this.item = item;
             this.asset = asset;
+            this.localFile = localFile;
         }
     }
     private android.content.BroadcastReceiver downloadReceiver;
     private String focusId = "";
+    /** 本次检测里有新版本的仓库，只留前 6 个，写进检测历史用。 */
+    private final List<String> changedThisRun = new ArrayList<>();
     /** Kept so a download can resume by itself after the install or storage prompt. */
     private TrackedItem pendingDownloadItem;
     private TrackedItem.Asset pendingDownloadAsset;
@@ -1279,6 +1289,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             cancelView.setText(R.string.cancel);
         }
 
+        changedThisRun.clear();
         currentRun = UpdateChecker.checkAll(this, snapshot, TrackStore.token(this), settings, new UpdateChecker.Listener() {
             @Override
             public void onItemUpdated(TrackedItem item) {
@@ -1294,6 +1305,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                             notifyState.preReleaseUpdates++;
                         } else {
                             notifyState.stableUpdates++;
+                        }
+                        if (changedThisRun.size() < 6) {
+                            changedThisRun.add(item.repo == null || item.repo.isEmpty()
+                                    ? item.displayName() : item.owner + "/" + item.repo);
                         }
                     }
                 }
@@ -1318,7 +1333,16 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 if (!perItem) {
                     long now = System.currentTimeMillis();
                     TrackStore.setLastCheckedAt(MainActivity.this, now);
-                    TrackStore.addHistory(MainActivity.this, now + "|" + ok + "|" + failed, 30);
+                    StringBuilder record = new StringBuilder()
+                            .append(now).append('|').append(ok).append('|').append(failed);
+                    if (!changedThisRun.isEmpty()) {
+                        record.append('|');
+                        for (int i = 0; i < changedThisRun.size(); i++) {
+                            if (i > 0) record.append('、');
+                            record.append(changedThisRun.get(i).replace('|', '/'));
+                        }
+                    }
+                    TrackStore.addHistory(MainActivity.this, record.toString(), 30);
                     setState(cancelled
                                     ? getString(R.string.state_cancelled) + " · " + ok + "/" + snapshot.size()
                                     : getString(R.string.state_done),
@@ -1329,9 +1353,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 }
                 updateHeader();
                 adapter.notifyDataSetChanged();
-                if (!perItem && !silent) {
-                    toast(getString(R.string.check_done, ok, failed));
-                }
                 if (rateLimited) {
                     toast(getString(R.string.need_token));
                 }
@@ -1348,7 +1369,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 if (cancelled) {
                     notifyState.current = notifyState.total;
                     recountNotifyUpdates(notifyState);
-                    GUpdateNotify.cancelled(MainActivity.this, notifyState);
+                    boolean shown = GUpdateNotify.cancelled(MainActivity.this, notifyState);
+                    toastIfUnnotified(shown, perItem, silent, ok, failed);
                     return;
                 }
                 recountNotifyUpdates(notifyState);
@@ -1356,11 +1378,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 if (!perItem) {
                     postItemNotifications(snapshot);
                 }
+                boolean shown;
                 if (notifyState.failed > 0 && ok == 0) {
-                    GUpdateNotify.failed(MainActivity.this, notifyState);
+                    shown = GUpdateNotify.failed(MainActivity.this, notifyState);
                 } else {
-                    GUpdateNotify.completed(MainActivity.this, notifyState);
+                    shown = GUpdateNotify.completed(MainActivity.this, notifyState);
                 }
+                toastIfUnnotified(shown, perItem, silent, ok, failed);
             }
         });
     }
@@ -1369,6 +1393,16 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * Progress notifications are throttled: with 28 entries the shade would get 28 updates in a
      * couple of seconds and the system starts dropping them.
      */
+    /**
+     * 结果只在通知栏 / 超级岛说一次。通知被权限或系统挡掉时（shown=false）才用 toast 补一句，
+     * 免得到时候什么都没提示。单条重测（perItem）和静默检测本来就不该出声。
+     */
+    private void toastIfUnnotified(boolean shown, boolean perItem, boolean silent,
+                                   int ok, int failed) {
+        if (shown || perItem || silent) return;
+        toast(getString(R.string.check_done, ok, failed));
+    }
+
     private void postProgress(GUpdateNotify.State state) {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastProgressAt < 400L && state.current < state.total) return;
@@ -2042,8 +2076,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 }
                 sb.append(Format.clock(time))
                         .append("   成功 ").append(parts[1])
-                        .append(" · 失败 ").append(parts[2])
-                        .append('\n');
+                        .append(" · 失败 ").append(parts[2]);
+                if (parts.length > 3 && !parts[3].trim().isEmpty()) {
+                    sb.append("\n        有新版：").append(parts[3]);
+                }
+                sb.append('\n');
             }
         }
         Ui.message(this, getString(R.string.history_title), sb.toString().trim());
@@ -3079,13 +3116,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             openUrl(asset.url);
             return;
         }
-        if (Build.VERSION.SDK_INT < 29
-                && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 2002);
-            toast("需要存储权限才能下载，请再点一次下载");
-            return;
-        }
         if (!Perm.install(this)) {
             pendingDownloadItem = item;
             pendingDownloadAsset = asset;
@@ -3096,6 +3126,20 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
         pendingDownloadItem = null;
         pendingDownloadAsset = null;
+        // 有 Token 就走自带的下载：DownloadManager 加不了 Authorization，私有仓库的资产
+        // 在它手里只会得到一个 404。公共仓库走这条路也一样能下，省得分两条逻辑。
+        String token = TrackStore.token(this);
+        if (TokenFetch.usable(token)) {
+            startTokenDownload(item, asset, token.trim());
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 29
+                && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 2002);
+            toast("需要存储权限才能下载，请再点一次下载");
+            return;
+        }
         long id = DownloadHelper.enqueue(this, asset,
                 item.displayName() + " · " + Format.size(asset.size));
         if (id == DownloadHelper.NOT_OURS) {
@@ -3106,6 +3150,20 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         pendingDownloads.put(id,
                 new Pending(item.displayName() + " · " + Format.size(asset.size), item, asset));
         toast("已加入下载，完成后会提示安装");
+    }
+
+    /** 带 Token 的下载：自己拉流，落在应用私有目录，装的时候经 ApkProvider 交出去。 */
+    private void startTokenDownload(final TrackedItem item, final TrackedItem.Asset asset,
+                                    final String token) {
+        final String label = item.displayName() + " · " + Format.size(asset.size);
+        toast("已开始下载（带授权）");
+        TokenFetch.start(this, item, asset, token, (file, error) -> {
+            if (file == null) {
+                toast("下载失败：" + error);
+                return;
+            }
+            offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
+        });
     }
 
     private void confirmRemove(final TrackedItem item) {
@@ -3169,8 +3227,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * a newer Android than this phone runs. All three are readable from the downloaded file.
      */
     private void offerInstall(final Pending pending, final long downloadId) {
-        final DownloadHelper.ApkInfo apk = DownloadHelper.inspectDownload(this,
-                pending.asset == null ? "" : pending.asset.name);
+        pending.downloadId = downloadId;
+        final DownloadHelper.ApkInfo apk = pending.localFile != null
+                ? DownloadHelper.inspectFile(this, pending.localFile)
+                : DownloadHelper.inspectDownload(this,
+                        pending.asset == null ? "" : pending.asset.name);
         if (apk != null) {
             if (apk.minSdk > Build.VERSION.SDK_INT) {
                 Ui.message(this, "装不上：版本要求更高",
@@ -3187,7 +3248,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 Ui.confirm(this, "安装包和绑定不一致",
                         "下载的安装包其实是 " + apk.packageName + "，你给这条绑定的是 " + bound
                                 + "。\n\n装下去会变成一个单独的 App，不会更新你原来那个。确定继续？",
-                        () -> fireInstaller(pending.label, downloadId));
+                        () -> fireInstaller(pending));
                 return;
             }
             String target = bound.isEmpty() ? apk.packageName : bound;
@@ -3203,16 +3264,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 return;
             }
         }
-        fireInstaller(pending.label, downloadId);
+        fireInstaller(pending);
     }
 
-    private void fireInstaller(String label, long downloadId) {
+    private void fireInstaller(final Pending pending) {
         Ui.confirm(this, "下载完成",
-                (label == null ? "安装包" : label) + " 已下载，现在安装？",
+                (pending.label == null ? "安装包" : pending.label) + " 已下载，现在安装？",
                 () -> {
-                    if (!DownloadHelper.install(MainActivity.this, downloadId)) {
-                        toast("无法启动安装器，请到下载目录手动安装");
-                    }
+                    boolean opened = pending.localFile != null
+                            ? DownloadHelper.installFile(MainActivity.this, pending.localFile)
+                            : DownloadHelper.install(MainActivity.this, pending.downloadId);
+                    if (!opened) toast("无法启动安装器，请到下载目录手动安装");
                 });
     }
 
