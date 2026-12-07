@@ -3,6 +3,7 @@ package com.gupdate.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -19,6 +20,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -152,11 +154,11 @@ final class ForkPane {
         // 下拉刷新的提示条。它必须浮在内容之上、不参与排版：一旦塞进这条竖着的线性流里，
         // 由 GONE 变 VISIBLE 的瞬间会把下面的 tab 栏和滚动区整体挤下去，手指还在屏幕上
         // 就会看到来回一跳。挂到 outer 上、下拉时按 tab 栏底边定位，布局始终不动。
-        pullHint = line("", 12, Theme.textSecondary, false);
+        pullHint = line("", 12, Theme.accent, false);
         pullHint.setGravity(Gravity.CENTER);
         pullHint.setText(act.getString(R.string.pull_hint));
         pullHint.setVisibility(View.GONE);
-        pullHint.setPadding(0, dp(4), 0, dp(4));
+        pullHint.setPadding(0, dp(4), 0, dp(6));
 
         hintView = line("", 12, Theme.textSecondary, false);
         hintView.setPadding(0, dp(6), 0, 0);
@@ -250,6 +252,9 @@ final class ForkPane {
     /**
      * 下拉刷新：和「软件更新」页同一套手感——只在列表已经在顶端时才接管，往下拉 62dp 松手触发。
      */
+    /** 上一次给提示条设的文案；同一句不重复设，拖拽时少一次 requestLayout。 */
+    private int pullLabel;
+
     private void installPullToRefresh() {
         final int threshold = dp(62);
         scrollView.setOnTouchListener((v, event) -> {
@@ -271,7 +276,7 @@ final class ForkPane {
                     // 贴在 tab 栏底边：提示条自己在 outer 里，改 y 不会让任何东西重新排版。
                     pullHint.setY(toolbar.getBottom());
                     pullHint.setVisibility(View.VISIBLE);
-                    pullHint.setText(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
+                    setPullLabel(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -280,7 +285,7 @@ final class ForkPane {
                     scrollView.animate().translationY(0f).setDuration(160).start();
                     pulling = false;
                     if (trigger) {
-                        pullHint.setText(R.string.pull_loading);
+                        setPullLabel(R.string.pull_loading);
                         // 下拉只认这一页：主页那次「冷启动自动检测」如果还没发生，就此取消。
                         main.skipPendingLaunchCheck();
                         refreshAll();
@@ -293,6 +298,12 @@ final class ForkPane {
             }
             return false;
         });
+    }
+
+    private void setPullLabel(int label) {
+        if (label == pullLabel) return;
+        pullLabel = label;
+        pullHint.setText(label);
     }
 
     /**
@@ -414,7 +425,13 @@ final class ForkPane {
     }
 
     private void render() {
-        if (pullHint != null && !pulling) pullHint.setVisibility(View.GONE);
+        if (pullHint != null) {
+            // 主页那条也是这样：刷新一开始挂上，一直留到跑完，中途不闪断。
+            boolean hold = pulling || busy;
+            pullHint.setY(toolbar.getBottom());
+            pullHint.setVisibility(hold ? View.VISIBLE : View.GONE);
+            if (!hold) pullLabel = 0;
+        }
         if (fab != null) {
             int ahead = aheadCount();
             fab.setText(ahead > 0 ? "一键更新 " + ahead : "一键更新");
@@ -714,9 +731,15 @@ final class ForkPane {
         // 四枚胶囊挤在 360dp 上会换行；跑完再恢复成「@账号 + 时间 + 状态」。
         if (busy) {
             top.addView(chip(act.getString(R.string.checking), Theme.accent, R.drawable.bg_tag));
+            // 转圈的小进步条：「软件更新」页刷新时状态词右边就有这么一枚，两页对齐。
+            ProgressBar spinner = new ProgressBar(act, null, android.R.attr.progressBarStyleSmall);
+            spinner.setIndeterminateTintList(ColorStateList.valueOf(Theme.accent));
+            LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+            spinnerParams.leftMargin = dp(8);
+            top.addView(spinner, spinnerParams);
             LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cancelParams.leftMargin = dp(6);
+            cancelParams.leftMargin = dp(8);
             top.addView(cancelChip(), cancelParams);
         } else {
             String account = accountText();
@@ -1224,10 +1247,15 @@ final class ForkPane {
             return;
         }
         if (token().isEmpty()) {
+            if (pullHint != null) pullHint.setVisibility(View.GONE);
             openToken();
             return;
         }
         busy = true;
+        // 和「软件更新」页一样：不论下拉还是点刷新，都挂一条「正在刷新…」到跑完。
+        setPullLabel(R.string.pull_loading);
+        pullHint.setY(toolbar.getBottom());
+        pullHint.setVisibility(View.VISIBLE);
         actionMsg = "";
         lastError = "";
         cancelRequested = false;

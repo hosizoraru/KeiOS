@@ -559,6 +559,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     // ------------------------------------------------------------ pull to refresh
 
+    /** 上一次给提示条设的文案；换成同一句就跳过，省掉一次 requestLayout。 */
+    private int pullLabel;
+
     private void installPullToRefresh() {
         final int threshold = dp(62);
         listView.setOnTouchListener((v, event) -> {
@@ -580,7 +583,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     float shift = Math.min(delta * 0.42f, dp(110));
                     listView.setTranslationY(shift);
                     pullView.setVisibility(View.VISIBLE);
-                    pullView.setText(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
+                    setPullLabel(shift >= threshold ? R.string.pull_release : R.string.pull_hint);
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -589,7 +592,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     listView.animate().translationY(0f).setDuration(160).start();
                     pulling = false;
                     if (trigger) {
-                        pullView.setText(R.string.pull_loading);
+                        setPullLabel(R.string.pull_loading);
                         // 下拉只认这一页：Fork 页那次「冷启动自动跑」如果还没发生，就此取消。
                         if (forkPane != null) {
                             forkPane.skipPendingKickoff();
@@ -606,7 +609,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         });
     }
 
+    private void setPullLabel(int label) {
+        if (label == pullLabel) return;
+        pullLabel = label;
+        pullView.setText(label);
+    }
+
     private void hidePull() {
+        pullLabel = 0;
         pullView.setVisibility(View.GONE);
         listView.setTranslationY(0f);
     }
@@ -1240,7 +1250,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             GUpdateNotify.progress(this, notifyState);
             progressView.setVisibility(View.VISIBLE);
             pullView.setVisibility(View.VISIBLE);
-            pullView.setText(R.string.pull_loading);
+            setPullLabel(R.string.pull_loading);
             setState(getString(R.string.checking), Theme.accent);
             cancelView.setVisibility(View.VISIBLE);
             cancelView.setEnabled(true);
