@@ -18,6 +18,11 @@ final class HttpCache {
 
     private static final String FILE = "release_cache.json";
     private static final int MAX_BODY = 96 * 1024;
+    /**
+     * 全部 body 加起来的上限。一条 releases 实测约 59 KB，三十条约 1.8 MB；留三倍余量给更多仓库。
+     * 超过就按最后写入时间丢最旧的——丢掉的条目下一轮会走一次 200 重新取，正确性不受影响。
+     */
+    private static final long MAX_TOTAL = 6L * 1024L * 1024L;
 
     private static JSONObject root;
     private static boolean dirty;
@@ -61,6 +66,7 @@ final class HttpCache {
             JSONObject entry = new JSONObject();
             entry.put("etag", etag);
             entry.put("body", body);
+            entry.put("at", System.currentTimeMillis());
             root.put(key, entry);
             dirty = true;
         } catch (Exception error) {
@@ -120,11 +126,47 @@ final class HttpCache {
         synchronized (HttpCache.class) {
             load(context);
             if (!dirty || root == null) return;
+            trimOldest();
             json = root.toString();
             dirty = false;
         }
         // 文件写在锁外：其余线程照常读缓存、照常发请求，不必等这块磁盘。
         write(context, json);
+    }
+
+    /**
+     * 缓存文件是全部仓库合在一起的一份 JSON，条目只增不减会一路涨到几 MB、每轮落盘都变慢。
+     * 这里在写盘前按体积兜一次底，超了就从最久没更新的开始丢。
+     */
+    private static void trimOldest() {
+        long total = 0;
+        final java.util.List<String> keys = new java.util.ArrayList<>();
+        java.util.Iterator<String> it = root.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (key.startsWith(ATOM_PREFIX)) continue;
+            JSONObject entry = root.optJSONObject(key);
+            if (entry == null) continue;
+            total += entry.optString("body", "").length();
+            keys.add(key);
+        }
+        if (total <= MAX_TOTAL) return;
+        java.util.Collections.sort(keys, new java.util.Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                JSONObject ea = root.optJSONObject(a);
+                JSONObject eb = root.optJSONObject(b);
+                long ta = ea == null ? 0 : ea.optLong("at");
+                long tb = eb == null ? 0 : eb.optLong("at");
+                return ta == tb ? 0 : (ta < tb ? -1 : 1);
+            }
+        });
+        for (String key : keys) {
+            if (total <= MAX_TOTAL) break;
+            JSONObject entry = root.optJSONObject(key);
+            total -= entry == null ? 0 : entry.optString("body", "").length();
+            root.remove(key);
+        }
     }
 
     private static void write(Context context, String json) {

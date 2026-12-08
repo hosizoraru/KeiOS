@@ -114,9 +114,10 @@ final class DownloadNotify {
                         Icon.createWithResource(context, R.drawable.ic_close),
                         "取消", dmId > 0 ? cancelDmIntent(context, dmId) : cancelIntent(context))
                         .build());
-        addIsland(context, builder, name, done, total, true, null, dmId);
+        boolean island = addIsland(context, builder, name, done, total, true, null, dmId);
         boolean posted = post(context, builder);
-        startFloatPending = false;
+        // 岛被别家占着（比如检测正在跑）时不算数，下次真正能出岛时仍然要展开一次。
+        if (island) startFloatPending = false;
         return posted;
     }
 
@@ -229,14 +230,16 @@ final class DownloadNotify {
      * 焦点通知（超级岛）载荷：结构跟 {@link GUpdateNotify} 那份一致，只是 progress 换成下载
      * 百分比、右侧文案换成「下载中 / 完成 / 失败」。检测正在跑时不发——岛上只能站一个。
      */
-    private static void addIsland(Context context, Notification.Builder builder, String name,
-                                  long done, long total, boolean running, String error,
-                                  long dmId) {
-        if (!Settings.load(context).superIsland) return;
-        if (GUpdateNotify.running) return;
-        if (!GUpdateNotify.canUseSuperIsland(context)) return;
+    private static boolean addIsland(Context context, Notification.Builder builder, String name,
+                                     long done, long total, boolean running, String error,
+                                     long dmId) {
+        if (!Settings.load(context).superIsland) return false;
+        if (GUpdateNotify.running) return false;
+        if (!GUpdateNotify.canUseSuperIsland(context)) return false;
         Bundle extras = islandExtras(context, name, done, total, running, error, dmId);
-        if (extras != null) builder.addExtras(extras);
+        if (extras == null) return false;
+        builder.addExtras(extras);
+        return true;
     }
 
     private static Bundle islandExtras(Context context, String name, long done, long total,

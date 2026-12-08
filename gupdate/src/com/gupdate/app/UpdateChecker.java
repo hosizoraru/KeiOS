@@ -622,9 +622,9 @@ final class UpdateChecker {
             int end = xml.indexOf("</entry>", start);
             String entry = end > start ? xml.substring(start, end) : xml.substring(start);
             AtomEntry parsed = new AtomEntry();
-            String tag = match(entry, "<title>(.*?)</title>");
-            String href = match(entry, "href=\"([^\"]+)\"");
-            String updated = match(entry, "<updated>(.*?)</updated>");
+            String tag = match(P_TITLE, entry);
+            String href = match(P_HREF, entry);
+            String updated = match(P_UPDATED, entry);
             parsed.tag = tag == null ? "" : unescape(tag.trim());
             parsed.url = href == null ? "" : href.trim();
             parsed.date = dateOf(updated == null ? "" : updated.trim());
@@ -651,10 +651,20 @@ final class UpdateChecker {
         item.latestPreUrl = "";
     }
 
-    private static String match(String text, String pattern) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile(pattern, java.util.regex.Pattern.DOTALL).matcher(text);
-        return m.find() ? m.group(1) : null;
+    /**
+     * 三个模式固定，编译一次就够。以前每个仓库调三次 {@code Pattern.compile}，一轮 atom 走完要
+     * 编译九十次；pattern 是常量，没必要每次重来。
+     */
+    private static final java.util.regex.Pattern P_TITLE = java.util.regex.Pattern
+            .compile("<title>(.*?)</title>", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern P_HREF = java.util.regex.Pattern
+            .compile("href=\"([^\"]+)\"", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern P_UPDATED = java.util.regex.Pattern
+            .compile("<updated>(.*?)</updated>", java.util.regex.Pattern.DOTALL);
+
+    private static String match(java.util.regex.Pattern pattern, String text) {
+        java.util.regex.Matcher matcher = pattern.matcher(text);
+        return matcher.find() ? matcher.group(1) : null;
     }
 
     private static String unescape(String text) {

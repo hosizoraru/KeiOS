@@ -52,6 +52,9 @@ final class TrackAdapter extends BaseAdapter {
     private final Set<String> assetsOpen = new HashSet<>();
     private final Map<String, Drawable> iconCache = new HashMap<>();
     private final Map<String, String> versionCache = new HashMap<>();
+    /** 选中框的两种着色，第一次用到时建一次；适配器随 Activity 重建，主题变了不会拿错色。 */
+    private ColorStateList pickedTint;
+    private ColorStateList faintTint;
     private final PackageManager pm;
 
     TrackAdapter(Context context, Callback callback) {
@@ -108,12 +111,15 @@ final class TrackAdapter extends BaseAdapter {
 
     @Override
     public View getView(int position, View convertView, ViewGroup parent) {
-        View view = convertView != null
-                ? convertView
-                : LayoutInflater.from(context).inflate(R.layout.item_track, parent, false);
+        boolean fresh = convertView == null;
+        View view = fresh
+                ? LayoutInflater.from(context).inflate(R.layout.item_track, parent, false)
+                : convertView;
         final TrackedItem item = items.get(position);
-        // ripple-only foreground: the row's own card background stays untouched
-        view.setForeground(Ui.ripple(context, null, 20));
+        // ripple-only foreground: the row's own card background stays untouched.
+        // 只在新建时挂一次：它与行内容无关，原来每次绑定都新建一份 RippleDrawable，
+        // 检测期间每 400ms 全量重绑一次就是几十个多余对象。
+        if (fresh) view.setForeground(Ui.ripple(context, null, 20));
 
         TextView iconFallback = view.findViewById(R.id.tvIconFallback);
         ImageView icon = view.findViewById(R.id.ivIcon);
@@ -135,7 +141,7 @@ final class TrackAdapter extends BaseAdapter {
         boolean picked = selectionMode && selected.contains(item.id);
         selectBox.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
         selectBox.setImageResource(picked ? R.drawable.ic_check : R.drawable.ic_ring);
-        selectBox.setImageTintList(ColorStateList.valueOf(picked ? Theme.good : Theme.textFaint));
+        selectBox.setImageTintList(tint(picked));
 
         String name = item.displayName();
         label.setText(name);
@@ -470,6 +476,14 @@ final class TrackAdapter extends BaseAdapter {
     private static String noteFor(String tag, String installed) {
         if (VersionCompare.compare(tag, installed) == 0) return "";
         return "（tag 前缀视作构建号）";
+    }
+
+    private ColorStateList tint(boolean picked) {
+        if (pickedTint == null) {
+            pickedTint = ColorStateList.valueOf(Theme.good);
+            faintTint = ColorStateList.valueOf(Theme.textFaint);
+        }
+        return picked ? pickedTint : faintTint;
     }
 
     private Drawable loadIcon(String pkg) {
