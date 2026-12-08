@@ -41,6 +41,13 @@ final class ForkNotify {
     private ForkNotify() {
     }
 
+    /**
+     * 这一轮检测是否还没在岛上展开过。焦点通知的 {@code islandFirstFloat} 意思是「第一次出现时
+     * 自动展开」，而每条仓库检查完都会更新一次通知——如果每次都传 true，系统就把每次更新都当成
+     * 新的第一次，用户上滑收起的小岛又被顶成大岛。所以只在第一条进度上放行一次。
+     */
+    private static boolean floatedThisRun;
+
     /** 一次检测的快照。 */
     static final class State {
         int current;
@@ -67,6 +74,8 @@ final class ForkNotify {
         state.updates = updates;
         state.running = true;
         post(context, state, detail);
+        // 第一条候选已经浮出过，后面的进度更新只改小岛内容，不再展开。
+        floatedThisRun = true;
     }
 
     /** 检测结束：变成可点开的结果通知（可自动消失）。 */
@@ -78,6 +87,7 @@ final class ForkNotify {
         state.failed = failed;
         state.running = false;
         post(context, state, null);
+        floatedThisRun = false;
     }
 
     /**
@@ -109,6 +119,7 @@ final class ForkNotify {
                 if (extras != null) builder.addExtras(extras);
             }
             manager.notify(NOTIFICATION_ID, builder.build());
+            floatedThisRun = false;
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -116,6 +127,7 @@ final class ForkNotify {
     }
 
     static void cancel(Context context) {
+        floatedThisRun = false;
         try {
             NotificationManager manager =
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -338,8 +350,10 @@ final class ForkNotify {
             JSONObject param = new JSONObject();
             param.put("protocol", 1);
             param.put("updatable", true);
-            param.put("enableFloat", true);
-            param.put("islandFirstFloat", state.running);
+            // enableFloat = 「通知更新时是否自动展开」，必须一直是 false：进度每推进一条就更新一次，
+            // 开着它等于用户刚收起的小岛又被拉回大岛。islandFirstFloat 只在第一条进度上放行。
+            param.put("enableFloat", !state.running);
+            param.put("islandFirstFloat", state.running ? !floatedThisRun : true);
             param.put("timeout", state.running ? 6 : 1);
             param.put("business", BUSINESS);
             param.put("notifyId", String.valueOf(NOTIFICATION_ID));

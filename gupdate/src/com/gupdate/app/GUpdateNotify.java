@@ -81,16 +81,25 @@ final class GUpdateNotify {
     /** 软件更新是否正在检测：Fork 页据此让出超级岛，两个进度才不互相顶掉。 */
     static volatile boolean running;
 
+    /**
+     * 这一轮是否还没在岛上展开过。{@code islandFirstFloat} 是「第一次出现时自动展开」，而每条
+     * 仓库检查完都会推一次进度——每次都传 true 就成了「每次更新都展开」，用户上滑收起的小岛会被
+     * 顶回大岛。所以只放行第一条。
+     */
+    private static volatile boolean startFloatPending = true;
+
     static void progress(Context context, State state) {
         state.running = true;
         running = true;
         post(context, state);
+        startFloatPending = false;
     }
 
     /** 返回值是"这条结果真的落到通知栏/超级岛上了"，调用方据此决定还要不要 toast。 */
     static boolean completed(Context context, State state) {
         state.running = false;
         running = false;
+        startFloatPending = true;
         return post(context, state);
     }
 
@@ -98,6 +107,7 @@ final class GUpdateNotify {
         state.running = false;
         running = false;
         state.failed = Math.max(1, state.failed);
+        startFloatPending = true;
         return post(context, state);
     }
 
@@ -105,6 +115,7 @@ final class GUpdateNotify {
         state.running = false;
         running = false;
         state.cancelled = true;
+        startFloatPending = true;
         return post(context, state);
     }
 
@@ -473,8 +484,13 @@ final class GUpdateNotify {
             JSONObject param = new JSONObject();
             param.put("protocol", 1);
             param.put("updatable", true);
-            param.put("enableFloat", state.running ? settings.firstFloat() : settings.finishFloat());
-            param.put("islandFirstFloat", settings.firstFloat());
+            // 文档口径：enableFloat 是「通知更新时是否自动展开」，islandFirstFloat 是「第一次出现时
+            // 是否展开」。原来两者都绑在 firstFloat 上，于是每条仓库跑完都把用户收起的岛顶开一次。
+            // 现在进度期间永不自动展开，只有本轮第一条和结束那下各展一次。
+            param.put("enableFloat", state.running ? false : settings.finishFloat());
+            param.put("islandFirstFloat", state.running
+                    ? (settings.firstFloat() && startFloatPending)
+                    : settings.finishFloat());
             param.put("timeout", state.running ? 6 : 1);
             param.put("business", MI_BUSINESS);
             param.put("notifyId", String.valueOf(NOTIFICATION_ID));

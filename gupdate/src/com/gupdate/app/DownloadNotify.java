@@ -81,6 +81,12 @@ final class DownloadNotify {
     private DownloadNotify() {
     }
 
+    /**
+     * 这一轮下载是否还没在岛上展开过。{@code islandFirstFloat} 是「第一次出现时自动展开」，
+     * 而下载进度一秒推好几次；每次都传 true 就成了「每次刷新都展开」，用户收起来的小岛会被顶回大岛。
+     */
+    private static volatile boolean startFloatPending = true;
+
     static boolean progress(Context context, String name, long done, long total) {
         return progress(context, name, done, total, DownloadHelper.NOT_OURS);
     }
@@ -109,7 +115,9 @@ final class DownloadNotify {
                         "取消", dmId > 0 ? cancelDmIntent(context, dmId) : cancelIntent(context))
                         .build());
         addIsland(context, builder, name, done, total, true, null, dmId);
-        return post(context, builder);
+        boolean posted = post(context, builder);
+        startFloatPending = false;
+        return posted;
     }
 
     /** 结束态：短提示，点开就回到 App 继续安装。 */
@@ -120,6 +128,7 @@ final class DownloadNotify {
                 .setAutoCancel(true);
         addIsland(context, builder, name, 0, 0, false, null, DownloadHelper.NOT_OURS);
         post(context, builder);
+        startFloatPending = true;
     }
 
     static void failed(Context context, String name, String error) {
@@ -129,9 +138,11 @@ final class DownloadNotify {
                 .setAutoCancel(true);
         addIsland(context, builder, name, 0, 0, false, error, DownloadHelper.NOT_OURS);
         post(context, builder);
+        startFloatPending = true;
     }
 
     static void clear(Context context) {
+        startFloatPending = true;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager != null) manager.cancel(ID);
     }
@@ -264,8 +275,11 @@ final class DownloadNotify {
             JSONObject param = new JSONObject();
             param.put("protocol", 1);
             param.put("updatable", true);
-            param.put("enableFloat", running ? settings.firstFloat() : settings.finishFloat());
-            param.put("islandFirstFloat", settings.firstFloat());
+            // enableFloat「更新时自动展开」原来是开的，进度一秒推好几次，等于用户把大岛收成小岛后
+            // 立刻又被顶回去。现在只让第一次出现和结束这两下展开，中间只改小岛上的数字。
+            param.put("enableFloat", running ? false : settings.finishFloat());
+            param.put("islandFirstFloat", running
+                    ? (settings.firstFloat() && startFloatPending) : settings.finishFloat());
             param.put("timeout", running ? 6 : 1);
             param.put("business", MI_BUSINESS);
             param.put("notifyId", String.valueOf(ID));
