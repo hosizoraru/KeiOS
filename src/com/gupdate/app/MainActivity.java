@@ -1350,7 +1350,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     setState(getString(R.string.state_done) + " · 1", Theme.good);
                 }
                 updateHeader();
-                adapter.notifyDataSetChanged();
+                // 结束时重排一次：这一轮可能把几条从「已最新」变成「有更新」，
+                // 只 notifyDataSetChanged 的话行内文字换了、位置却还停在旧的地方，
+                // 选「有更新优先」也看不到待更新的排到前面。检测过程中仍然不重排，
+                // 免得列表每 220ms 跳一次。
+                applyFilter();
                 if (rateLimited) {
                     toast(getString(R.string.need_token));
                 }
@@ -1714,7 +1718,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             visible.add(item);
         }
         Collections.sort(visible, comparator());
-        if (orderAsc) Collections.reverse(visible);
+        // 「有更新优先」的档位（可更新 → 已最新 → 失败）本身就是语义，不是可以翻转的次序：
+        // 整份倒过来会把失败顶到最前，跟这一档的名字相反。那一档的方向由 comparator 内部处理。
+        if (orderAsc && sortMode != SORT_UPDATE) Collections.reverse(visible);
         adapter.replace(visible);
         updateTotalLabel();
 
@@ -1767,11 +1773,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             return (a, b) -> a.displayName().compareToIgnoreCase(b.displayName());
         }
         if (sortMode == SORT_UPDATE) {
+            // 档位固定：可更新 → 已最新 → 失败。方向开关只翻转同一档内的名称次序，
+            // 否则「倒序」会把整档翻过来，待更新的反而沉到列表末尾。
             return (a, b) -> {
                 int ra = rank(a);
                 int rb = rank(b);
                 if (ra != rb) return ra - rb;
-                return a.displayName().compareToIgnoreCase(b.displayName());
+                return orderAsc
+                        ? a.displayName().compareToIgnoreCase(b.displayName())
+                        : b.displayName().compareToIgnoreCase(a.displayName());
             };
         }
         return (a, b) -> Long.compare(b.checkedAt, a.checkedAt);
