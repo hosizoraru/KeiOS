@@ -74,6 +74,41 @@ final class HttpCache {
         if (root.remove(key) != null) dirty = true;
     }
 
+    // ------------------------------------------------------------ releases.atom
+
+    private static final String ATOM_PREFIX = "atom:";
+
+    /**
+     * atom feed 的 ETag，连同它那次报道的最新条目。分开存是因为这里只需要几个短字段：
+     * 21 KB 的 XML 存下来没必要，304 时把 tag / 链接 / 日期还回去就够。
+     *
+     * @return {etag, tag, url, date}；没有记录时 null
+     */
+    static synchronized String[] atomState(Context context, String key) {
+        load(context);
+        JSONObject entry = root.optJSONObject(ATOM_PREFIX + key);
+        if (entry == null) return null;
+        return new String[]{entry.optString("etag", ""), entry.optString("tag", ""),
+                entry.optString("url", ""), entry.optString("date", "")};
+    }
+
+    static synchronized void putAtomState(Context context, String key, String etag, String tag,
+                                          String url, String date) {
+        if (etag == null || etag.isEmpty() || tag == null || tag.isEmpty()) return;
+        load(context);
+        try {
+            JSONObject entry = new JSONObject();
+            entry.put("etag", etag);
+            entry.put("tag", tag);
+            entry.put("url", url == null ? "" : url);
+            entry.put("date", date == null ? "" : date);
+            root.put(ATOM_PREFIX + key, entry);
+            dirty = true;
+        } catch (Exception error) {
+            Crash.note(context, "atom 缓存写入失败：" + error);
+        }
+    }
+
     /**
      * 一次检测只写一次盘。原先每个仓库一取到响应就整份重写，而这份文件是全部仓库的缓存合在
      * 一起的，三十条就写三十遍；写的时候还占着类锁，其余五个线程连 {@link #etag} 都调不了，

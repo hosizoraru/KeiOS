@@ -1350,7 +1350,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     setState(getString(R.string.state_done) + " · 1", Theme.good);
                 }
                 updateHeader();
-                adapter.notifyDataSetChanged();
+                // 结束时重排一次：这一轮可能把几条从「已最新」变成「有更新」，
+                // 只 notifyDataSetChanged 的话行内文字换了、位置却还停在旧的地方，
+                // 选「有更新优先」也看不到待更新的排到前面。检测过程中仍然不重排，
+                // 免得列表每 220ms 跳一次。
+                applyFilter();
                 if (rateLimited) {
                     toast(getString(R.string.need_token));
                 }
@@ -1714,7 +1718,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             visible.add(item);
         }
         Collections.sort(visible, comparator());
-        if (orderAsc) Collections.reverse(visible);
+        // 「有更新优先」的档位（可更新 → 已最新 → 失败）本身就是语义，不是可以翻转的次序：
+        // 整份倒过来会把失败顶到最前，跟这一档的名字相反。那一档的方向由 comparator 内部处理。
+        if (orderAsc && sortMode != SORT_UPDATE) Collections.reverse(visible);
         adapter.replace(visible);
         updateTotalLabel();
 
@@ -1767,11 +1773,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             return (a, b) -> a.displayName().compareToIgnoreCase(b.displayName());
         }
         if (sortMode == SORT_UPDATE) {
+            // 档位固定：可更新 → 已最新 → 失败。方向开关只翻转同一档内的名称次序，
+            // 否则「倒序」会把整档翻过来，待更新的反而沉到列表末尾。
             return (a, b) -> {
                 int ra = rank(a);
                 int rb = rank(b);
                 if (ra != rb) return ra - rb;
-                return a.displayName().compareToIgnoreCase(b.displayName());
+                return orderAsc
+                        ? a.displayName().compareToIgnoreCase(b.displayName())
+                        : b.displayName().compareToIgnoreCase(a.displayName());
             };
         }
         return (a, b) -> Long.compare(b.checkedAt, a.checkedAt);
@@ -1900,13 +1910,16 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     // ------------------------------------------------------------ menu sheet
 
     /** 顶栏刷新：在「Fork 跟进」页就刷 Fork，在「软件更新」页就重新检测一遍。 */
+    /**
+     * 右上角那枚刷新是「两页一起刷」：不管当前停在哪一页，软件更新与 Fork 跟进同时开跑。
+     * 下拉刷新才是只认当前页，见 {@link #installPullToRefresh()}。
+     */
     private void onHeaderRefresh() {
-        if (forkMode && forkPane != null) {
-            forkPane.refreshNow();
-            return;
-        }
+        boolean forkStarted = forkPane != null && forkPane.startRefreshQuietly();
         if (checking) {
-            toast("正在检测，等这次跑完");
+            // 本页已经在跑：只把 Fork 那侧拉起来，别再给本页排一次。
+            if (forkStarted) toast("Fork 跟进已同时开始刷新");
+            else if (forkPane != null && forkPane.isBusy()) toast("两页都在跑，等这一轮跑完");
             return;
         }
         if (forkPane != null) {
@@ -2133,7 +2146,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 .append(lastCheckMs > 0
                         ? " · 耗时 " + String.format(Locale.CHINA, "%.1f", lastCheckMs / 1000.0) + " 秒"
                         : "")
-                .append(" · 并发 ").append(UpdateChecker.PARALLELISM).append('\n');
+                .append(" · 并发 ").append(UpdateChecker.parallelism(TrackStore.token(this)))
+                .append('\n');
         int errors = 0;
         for (TrackedItem item : allItems) {
             if (!item.error.isEmpty()) errors++;

@@ -217,10 +217,23 @@ final class ForkPane {
         return outer;
     }
 
-    /** 供顶栏统一的刷新按钮调用。 */
-    void refreshNow() {
+    /**
+     * 顶栏那一枚刷新现在两页一起跑：Fork 页这一侧走这里。
+     *
+     * <p>返回这次是否真的开跑了——已经在跑、没有 Token 都不算。理由是这样调用方只用一个布尔就能
+     * 决定要不要补一句提示，不必再分辨「忙」和「缺 Token」；缺 Token 时静默跳过，绝不抢着弹登录面板，
+     * 否则用户点的是主页刷新，跳出来一个 Token 输入框会很突兀。
+     */
+    boolean startRefreshQuietly() {
         main.skipPendingLaunchCheck();
+        if (busy || token().isEmpty()) return false;
         refreshAll();
+        return true;
+    }
+
+    /** 顶栏同时刷新时，用来判断这一页是不是本来就在跑。 */
+    boolean isBusy() {
+        return busy;
     }
 
     /**

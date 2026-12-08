@@ -46,11 +46,18 @@ final class UpdateChecker {
     }
 
     /**
-     * 一条条目基本就是一次 Atom 请求，卡在 RTT 上，加并发几乎线性提速。
-     * 6 是在手机上测下来既不触发 GitHub 二次限流、又能在 2 秒内跑完三十条的值。
+     * 一条条目就是一次请求，卡在 RTT 上，加并发几乎线性提速。
+     *
+     * <p>无 Token 时走 github.com 的 atom，6 路是手机上测下来既不触发二次限流、又能在两秒内
+     * 跑完三十条的值；有 Token 时全走 api.github.com，304 又不计配额，8 路更划算。
+     * 界面里要显示当前值，所以不放 private。
      */
-    /** 同时发出去的检测路数；界面里也要显示，所以不放 private。 */
     static final int PARALLELISM = 6;
+    static final int PARALLELISM_TOKEN = 8;
+
+    static int parallelism(String token) {
+        return token == null || token.isEmpty() ? PARALLELISM : PARALLELISM_TOKEN;
+    }
     private static final String API = "https://api.github.com";
     /** How long to stop trying releases.atom after github.com refused to answer at all. */
     private static final long ATOM_BLOCK_MS = 10L * 60L * 1000L;
@@ -117,7 +124,7 @@ final class UpdateChecker {
         final Run run = new Run();
         final Settings prefs = settings == null ? new Settings() : settings;
         final Handler main = new Handler(Looper.getMainLooper());
-        final ExecutorService pool = Executors.newFixedThreadPool(PARALLELISM);
+        final ExecutorService pool = Executors.newFixedThreadPool(parallelism(token));
         final AtomicInteger pending = new AtomicInteger();
         final AtomicInteger ok = new AtomicInteger();
         final AtomicInteger failed = new AtomicInteger();
@@ -201,58 +208,33 @@ final class UpdateChecker {
     }
 
     /**
-     * Change detection starts from the repo's {@code releases.atom} feed, which costs no API quota.
+     * 一条目标走哪条路，取决于有没有 Token。
      *
-     * <p>Why: without a token GitHub allows 60 API requests per hour, so thirty tracked repos cannot
-     * even be checked once, and every check that returns 304 still counts. Atom gives us the newest
-     * tag for free; when that tag equals the newest tag in the cached API response, the cached detail
-     * (assets, notes, prerelease flags) is still accurate and no API call is needed at all. Only a
-     * repository that actually published something spends a request.
+     * <p>有 Token：直接请求 {@code /releases} 并带 ETag。实测 304 既不扣配额、也没有响应体
+     * （前后 {@code X-RateLimit-Remaining} 一样），所以没变化的仓库这一轮约 300 字节、一次往返；
+     * 有变化也只一次往返就拿到全量数据。以前先读 atom 再决定，等于每条都白付一份 21 KB 的全文。
      *
-     * <p>When the quota really is gone, Atom alone is used as before: the tag and date are correct,
-     * assets and release notes are missing, and the row says so.
+     * <p>无 Token：GitHub 只给 60 次/小时，三十条目标连一轮都不够，所以仍然先读不耗配额的
+     * {@code releases.atom}。这份 feed 也支持 If-None-Match，304 时直接用上次记下的 tag，
+     * 不再重复下载 21 KB。额度真用尽时只剩 atom：tag 与日期准，附件与说明缺。
      */
     private static void checkItem(Context context, TrackedItem item, String token,
                                   Settings settings) throws Exception {
         item.error = "";
         item.atomFallback = false;
+        boolean hasToken = token != null && !token.isEmpty();
 
-        AtomEntry atom = fetchAtom(item);
-        boolean reusedCache = false;
-        if (atom != null && !atom.tag.isEmpty()) {
-            String cached = HttpCache.body(context, item.repoKey());
-            if (!cached.isEmpty() && atom.tag.equals(newestTagOf(cached))
-                    && applyReleases(item, cached, settings)) {
-                reusedCache = true;
+        if (hasToken) {
+            try {
+                checkRelease(context, item, token, settings);
+            } catch (RateLimitedException limited) {
+                fallBackToAtom(context, item, null, limited.getMessage());
             }
+        } else {
+            checkWithoutToken(context, item, token, settings);
         }
 
-        if (!reusedCache) {
-            boolean atomOnly = false;
-            if (System.currentTimeMillis() < exhaustedUntil) {
-                // quota already gone a moment ago; do not fire 28 doomed requests
-                atomOnly = true;
-            } else {
-                try {
-                    checkRelease(context, item, token, settings);
-                } catch (RateLimitedException limited) {
-                    atomOnly = true;
-                    if (atom == null) atom = fetchAtom(item);
-                    if (atom == null || atom.tag.isEmpty()) {
-                        throw new IOException(limited.getMessage() == null
-                                ? "限流且订阅无可读条目" : limited.getMessage());
-                    }
-                }
-            }
-            if (atomOnly) {
-                if (atom == null) atom = fetchAtom(item);
-                if (atom == null || atom.tag.isEmpty()) throw new IOException("GitHub 额度已用尽");
-                applyAtom(item, atom);
-                item.atomFallback = true;
-            }
-        }
-
-        if (item.checkActionsUpdates && token != null && !token.isEmpty()) {
+        if (item.checkActionsUpdates && hasToken) {
             // Without a token the hourly quota is 60; one extra request per entry would eat it.
             try {
                 checkActions(item, token);
@@ -262,6 +244,43 @@ final class UpdateChecker {
                 // a broken Actions response must not turn a good release check into a failure
             }
         }
+    }
+
+    /**
+     * 无 Token 那条路：atom 先行，tag 与缓存一致就完全不打 API；不一致才花一次配额。
+     */
+    private static void checkWithoutToken(Context context, TrackedItem item, String token,
+                                          Settings settings) throws Exception {
+        AtomEntry atom = fetchAtom(context, item);
+        if (atom != null && !atom.tag.isEmpty()) {
+            String cached = HttpCache.body(context, item.repoKey());
+            if (!cached.isEmpty() && atom.tag.equals(newestTagOf(cached))
+                    && applyReleases(item, cached, settings)) {
+                return;
+            }
+        }
+        if (System.currentTimeMillis() < exhaustedUntil) {
+            // 额度刚刚用尽，别再发三十条注定 403 的请求。
+            fallBackToAtom(context, item, atom, null);
+            return;
+        }
+        try {
+            checkRelease(context, item, token, settings);
+        } catch (RateLimitedException limited) {
+            fallBackToAtom(context, item, atom, limited.getMessage());
+        }
+    }
+
+    /** 额度不够时只用 atom：版本号和日期是准的，安装包与说明缺失，行内会标出来。 */
+    private static void fallBackToAtom(Context context, TrackedItem item, AtomEntry known,
+                                       String message) throws Exception {
+        AtomEntry atom = known == null ? fetchAtom(context, item) : known;
+        if (atom == null || atom.tag.isEmpty()) {
+            throw new IOException(message == null || message.isEmpty()
+                    ? "GitHub 额度已用尽" : message);
+        }
+        applyAtom(item, atom);
+        item.atomFallback = true;
     }
 
     private static void checkRelease(Context context, TrackedItem item, String token,
@@ -558,17 +577,37 @@ final class UpdateChecker {
         String tag = "";
         String url = "";
         String date = "";
+        /** true 表示这是 304 之后从快照还原的，内容与上次一模一样。 */
+        boolean notModified;
     }
 
     /**
      * Reads the newest entry of {@code releases.atom}. Returns null when the feed is unreachable or
      * unparsable — the caller then simply asks the API, exactly like before.
+     *
+     * <p>带 ETag 请求：feed 没变时 GitHub 回 304，就把上次记下的 tag / 链接 / 日期照原样还回去，
+     * 少下载一整份 21 KB 的 XML，也省掉一次解析。快照丢了（缓存被清过）才会重新无条件拉一次。
      */
-    private static AtomEntry fetchAtom(TrackedItem item) {
+    private static AtomEntry fetchAtom(Context context, TrackedItem item) {
+        return fetchAtom(context, item, false);
+    }
+
+    private static AtomEntry fetchAtom(Context context, TrackedItem item, boolean unconditional) {
         if (System.currentTimeMillis() < atomBlockedUntil) return null;
+        String key = item.repoKey();
         String url = "https://github.com/" + item.owner + "/" + item.repo + "/releases.atom";
         try {
-            Response response = get(url, "", "", "application/atom+xml");
+            String[] saved = unconditional ? null : HttpCache.atomState(context, key);
+            Response response = get(url, "", saved == null ? "" : saved[0], "application/atom+xml");
+            if (response.code == 304) {
+                if (saved == null || saved[1].isEmpty()) return fetchAtom(context, item, true);
+                AtomEntry reused = new AtomEntry();
+                reused.tag = saved[1];
+                reused.url = saved[2];
+                reused.date = saved[3];
+                reused.notModified = true;
+                return reused;
+            }
             if (response.code != 200) {
                 if (response.code == 404) {
                     // A missing feed is a real answer (no releases); do not retry it every run.
@@ -589,6 +628,10 @@ final class UpdateChecker {
             parsed.tag = tag == null ? "" : unescape(tag.trim());
             parsed.url = href == null ? "" : href.trim();
             parsed.date = dateOf(updated == null ? "" : updated.trim());
+            if (response.etag != null && !response.etag.isEmpty() && !parsed.tag.isEmpty()) {
+                HttpCache.putAtomState(context, key, response.etag, parsed.tag, parsed.url,
+                        parsed.date);
+            }
             return parsed;
         } catch (Exception ignored) {
             // github.com unreachable (proxy, no DNS, captive portal): stop paying the timeout on
