@@ -73,6 +73,9 @@ final class ForkPane {
     private static final int TAB_REPOS = 1;
     private static final int TAB_TARGETS = 2;
 
+    /** 一轮对比的总预算：够跑完二十来条，又不至于让界面无限停在「正在对比」。 */
+    private static final long RUN_BUDGET_MS = 150000L;
+
     private final Activity act;
     private final MainActivity main;
     private final SharedPreferences prefs;
@@ -101,6 +104,8 @@ final class ForkPane {
      */
     private final Map<String, String[]> results =
             new java.util.concurrent.ConcurrentHashMap<>();
+    /** 本轮跑到一半的结果，超时闹钟用它把已比完的那部分先落盘，不整轮丢掉。 */
+    private volatile Map<String, String[]> runPartial;
     private final Map<String, String> kinds = new HashMap<>();
     private final Set<String> selected = new HashSet<>();
 
@@ -1327,10 +1332,12 @@ final class ForkPane {
         render();
         // 前台服务保命：切到后台会被系统冻住，socket 停摆，这一跑就卡在半路。
         CheckService.start(act, "Fork 跟进", selected.size());
+        armWatchdog(gen);
 
         new Thread(() -> {
             Map<String, String[]> fresh =
                     new java.util.concurrent.ConcurrentHashMap<>();
+            runPartial = fresh;
             String failure = null;
             try {
                 JSONObject me = new JSONObject(api("/user"));
@@ -1392,7 +1399,7 @@ final class ForkPane {
                     final JSONObject target = repo;
                     pool.execute(() -> {
                         // A newer run (or the page being torn down) makes this work pointless.
-                        if (gen != runGen || cancelRequested) return;
+                        if (gen != runGen || cancelRequested || !busy) return;
                         final String full = target.optString("full_name");
                         String[] result;
                         try {
@@ -1403,6 +1410,9 @@ final class ForkPane {
                         fresh.put(full, result);
                         final int current = finished.incrementAndGet();
                         ui(() -> {
+                            // 这一跑已经收尾（超时闹钟先响过了）就什么都不做：
+                            // 否则会把「正在对比 24/25」和 96% 的通知重新贴回界面，看起来像卡死。
+                            if (gen != runGen || !busy) return;
                             setHint("正在对比 " + current + "/" + total + "：" + full,
                                     Theme.textSecondary);
                             ForkNotify.progress(act, current, total, aheadCount(),
@@ -1411,10 +1421,26 @@ final class ForkPane {
                     });
                 }
                 pool.shutdown();
+                boolean drained;
                 try {
-                    pool.awaitTermination(120, java.util.concurrent.TimeUnit.SECONDS);
+                    drained = pool.awaitTermination(120, java.util.concurrent.TimeUnit.SECONDS);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
+                    drained = false;
+                }
+                if (!drained) {
+                    // 120 秒还没全部回来：不等了。没结果的按「对比超时」记一笔，
+                    // 分母补齐才不会永远停在 96%；线程池直接打断，别留下挂着的连接。
+                    Crash.note(act, "fork compare timeout " + fresh.size() + "/" + total);
+                    pool.shutdownNow();
+                    for (JSONObject repo : todo) {
+                        String full = repo.optString("full_name");
+                        if (!fresh.containsKey(full)) {
+                            fresh.put(full, new String[]{"error", "0", "0",
+                                    "https://github.com/" + full,
+                                    "对比超时（GitHub 这次没回），点刷新重试", "0"});
+                        }
+                    }
                 }
                 prefs.edit().putString("forks", forks.toString()).apply();
             }
@@ -1435,6 +1461,7 @@ final class ForkPane {
                             + "/" + selected.size();
                     lastError = "";
                     ForkNotify.cancel(act);
+                    runPartial = null;
                     render();
                     return;
                 }
@@ -1454,9 +1481,39 @@ final class ForkPane {
                     setHint(actionMsg, Theme.textSecondary);
                     finishNotify();
                 }
+                runPartial = null;
                 render();
             });
         }).start();
+    }
+
+    /**
+     * 这一跑的兜底闹钟：最多 {@link #RUN_BUDGET_MS}，到点还在跑就按超时收尾。
+     *
+     * <p>卡住有两种形态，界面上都表现成「正在对比 N/N」不动：一种是把 compare 挂住超过
+     * {@code awaitTermination} 的等待，池子撒手后那 4 条工作线程还活着，稍后又按旧数字把进度和
+     * 通知重发一遍；另一种是这条汇总线程中途抛异常悄悄结束，{@code busy} 再没人复位，前台服务
+     * 也不收。闹钟到点统一 reset 并说明原因，不让界面和通知停在 96% 上。
+     */
+    private void armWatchdog(final int gen) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (gen != runGen || !busy) return;
+            Crash.note(act, "fork run timeout");
+            busy = false;
+            busySince = 0;
+            cancelRequested = false;
+            CheckService.stop(act);
+            ForkNotify.cancel(act);
+            lastError = "";
+            // 已经比完的那几条照实用上，剩下的保持上一次的结论——总比整轮丢掉强。
+            Map<String, String[]> partial = runPartial;
+            if (partial != null && !partial.isEmpty()) {
+                results.putAll(partial);
+                saveResults();
+            }
+            setHint("这轮对比超时，已收尾；点刷新重跑没比完的那几条", Theme.danger);
+            render();
+        }, RUN_BUDGET_MS);
     }
 
     private void finishNotify() {
