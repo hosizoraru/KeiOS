@@ -65,7 +65,7 @@ final class GUpdateNotify {
     static void ensureChannel(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
+        // 不提前 return：改名、改说明也要落到已经装过旧版的设备上，Android 允许用同 id 覆盖创建。
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 context.getString(R.string.notify_channel_name),
@@ -279,12 +279,11 @@ final class GUpdateNotify {
     private static void ensureBusyChannel(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
-        if (manager.getNotificationChannel(BUSY_CHANNEL_ID) != null) return;
         NotificationChannel channel = new NotificationChannel(
                 BUSY_CHANNEL_ID,
-                "后台检测",
+                context.getString(R.string.notify_busy_name),
                 NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("检测更新期间保持运行，结束后自动消失");
+        channel.setDescription(context.getString(R.string.notify_busy_desc));
         channel.setShowBadge(false);
         channel.enableVibration(false);
         channel.setSound(null, null);

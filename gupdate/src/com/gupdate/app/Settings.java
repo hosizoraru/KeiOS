@@ -23,6 +23,12 @@ final class Settings {
     boolean externalDownload = false;
     /** 下完直接拉起系统安装器，不再多问一句“现在安装？”——批量更新时这句会被点 N 次。 */
     boolean autoInstall = false;
+
+    /**
+     * 只在 Wi‑Fi 下下载安装包。打开后移动网络直接拒绝，不弹窗也不偷偷走流量；
+     * 关着时在移动网络上每轮只问一次「这个包 xx MB，继续下？」。
+     */
+    boolean wifiOnly = false;
     /** system / light / dark */
     String displayMode = "system";
 
@@ -73,6 +79,7 @@ final class Settings {
             settings.deepProfile = o.optBoolean("deepProfile", false);
             settings.externalDownload = o.optBoolean("externalDownload", false);
             settings.autoInstall = o.optBoolean("autoInstall", false);
+            settings.wifiOnly = o.optBoolean("wifiOnly", false);
             settings.displayMode = o.optString("displayMode", "system");
             settings.sortMode = o.optInt("sortMode", 0);
             settings.orderAsc = o.optBoolean("orderAsc", false);
@@ -106,6 +113,7 @@ final class Settings {
             o.put("deepProfile", deepProfile);
             o.put("externalDownload", externalDownload);
             o.put("autoInstall", autoInstall);
+            o.put("wifiOnly", wifiOnly);
             o.put("displayMode", displayMode);
             o.put("sortMode", sortMode);
             o.put("orderAsc", orderAsc);

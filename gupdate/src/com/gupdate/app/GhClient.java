@@ -99,6 +99,35 @@ final class GhClient {
      */
     static Reply get(String path, String token, String etag, String accept,
                      int connectMs, int readMs) throws IOException {
+        // 5xx 是 GitHub 自己抽风，不是我们的请求有问题：等半秒再问一次，多半就过了。
+        // 只重试一次，且只在 5xx 上重试——403/401 重试只会白白多花额度。
+        IOException failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(500L * attempt);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            try {
+                return getOnce(path, token, etag, accept, connectMs, readMs);
+            } catch (ServerException error) {
+                failure = error;
+            }
+        }
+        throw failure == null ? new IOException("HTTP 5xx") : failure;
+    }
+
+    /** 只在 5xx 上抛，调用方据此决定重不重试。 */
+    static final class ServerException extends IOException {
+        ServerException(String message) {
+            super(message);
+        }
+    }
+
+    private static Reply getOnce(String path, String token, String etag, String accept,
+                                 int connectMs, int readMs) throws IOException {
         String url = path.startsWith("http") ? path : BASE + path;
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(connectMs);
@@ -119,16 +148,32 @@ final class GhClient {
         int code = connection.getResponseCode();
         int left = parseRemaining(connection);
         String newEtag = connection.getHeaderField("ETag");
-        if (code == 304) return new Reply(304, "", newEtag, left, resetAt);
+        // 304 没有正文，也必须把这条连接收掉：一轮三十个仓库全命中缓存时，
+        // 不读不关会把套接字一直挂着等 GC。
+        if (code == 304) {
+            closeQuietly(connection);
+            return new Reply(304, "", newEtag, left, resetAt);
+        }
 
         String body = read(stream(connection, code));
         // 401 是「号不对」，不是「额度没了」：不能把它记成限流，否则整轮都会提早收手。
         if (exhaustedBy(code, left, body)) {
             markExhausted();
+            closeQuietly(connection);
             throw new LimitedException(limitMessage(code));
         }
-        if (code == 401) throw new IOException("HTTP 401 " + clip(message(body), 100));
-        if (code >= 400) throw new IOException("HTTP " + code + " " + clip(message(body), 100));
+        if (code == 401) {
+            closeQuietly(connection);
+            throw new IOException("HTTP 401 " + clip(message(body), 100));
+        }
+        if (code >= 500) {
+            closeQuietly(connection);
+            throw new ServerException("HTTP " + code + " " + clip(message(body), 100));
+        }
+        if (code >= 400) {
+            closeQuietly(connection);
+            throw new IOException("HTTP " + code + " " + clip(message(body), 100));
+        }
         return new Reply(code, body, newEtag, left, resetAt);
     }
 
@@ -329,14 +374,45 @@ final class GhClient {
     }
 
     private static int codeOf(String raw) {
-        for (int code : new int[]{401, 403, 404, 410, 422, 429, 500, 502, 503, 504}) {
-            if (raw.contains(String.valueOf(code))) return code;
+        if (raw == null || raw.isEmpty()) return 0;
+        // 只认「HTTP 401」这种带协议名的写法。以前是拿裸子串去找，403 的正文里
+        // 一旦出现「…4010 次…」这样的数字就会被当成 401，把「额度用尽」说成「token 过期」。
+        java.util.regex.Matcher found = java.util.regex.Pattern
+                .compile("(?i)\\bHTTP[/ ]?(\\d{3})\\b").matcher(raw);
+        if (found.find()) {
+            try {
+                return Integer.parseInt(found.group(1));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        // 有些老异常只写了三位码打头，这种情况仍然认。
+        java.util.regex.Matcher bare = java.util.regex.Pattern
+                .compile("^(\\d{3})(?![0-9])").matcher(raw.trim());
+        if (bare.find()) {
+            try {
+                return Integer.parseInt(bare.group(1));
+            } catch (NumberFormatException ignored) {
+            }
         }
         return 0;
     }
 
     private static String afterCode(String raw, int code) {
-        int at = raw.indexOf(String.valueOf(code));
-        return at < 0 ? "" : raw.substring(at + String.valueOf(code).length()).trim();
+        int at = raw.indexOf("HTTP");
+        if (at < 0) at = raw.indexOf(String.valueOf(code));
+        if (at < 0) return "";
+        String tail = raw.substring(at);
+        int digits = tail.indexOf(String.valueOf(code));
+        if (digits < 0) return "";
+        return tail.substring(digits + String.valueOf(code).length()).trim();
+    }
+
+    /** 关连接不抛：调用点都在异常分支上，再抛一个只会盖掉真正的原因。 */
+    private static void closeQuietly(HttpURLConnection connection) {
+        try {
+            connection.disconnect();
+        } catch (Throwable ignored) {
+        }
     }
 }

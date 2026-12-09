@@ -16,6 +16,19 @@ final class SelfUpdate {
     private SelfUpdate() {
     }
 
+    /** 一次检查的结果：一句人话、有没有新版本、真要装的话去哪一页。 */
+    static final class Result {
+        final String message;
+        final String url;
+        final boolean newer;
+
+        Result(String message, String url, boolean newer) {
+            this.message = message;
+            this.url = url == null ? "" : url;
+            this.newer = newer;
+        }
+    }
+
     static String versionName(Context context) {
         try {
             PackageInfo info = context.getPackageManager()
@@ -27,21 +40,28 @@ final class SelfUpdate {
     }
 
     /**
-     * 同步检查，调用方自己放进后台线程。返回一句人话：有新版本 / 已是最新 / 为什么没查到。
+     * 同步检查，调用方自己放进后台线程。有新版本时把发布页地址一起带回来——
+     * 只说「有新版本」而不给下一步，等于只报了坏消息。
      */
-    static String check(Context context, String token) {
+    static Result check(Context context, String token) {
         String own = versionName(context);
         try {
             GhClient.Reply reply = GhClient.get("/repos/" + REPO + "/releases/latest",
                     token == null ? "" : token.trim(), "");
-            if (reply.code == 404) return "仓库里还没有正式版 Release";
-            if (reply.code != 200) return "没取到版本信息（HTTP " + reply.code + "）";
-            String tag = new org.json.JSONObject(reply.body).optString("tag_name", "");
-            if (tag.isEmpty()) return "还没有发过正式版";
-            if (VersionCompare.isNewer(tag, own)) return "有新版本 " + tag + "（当前 " + own + "）";
-            return "已是最新（" + own + "）";
+            if (reply.code == 404) return new Result("仓库里还没有正式版 Release", "", false);
+            if (reply.code != 200) {
+                return new Result("没取到版本信息（HTTP " + reply.code + "）", "", false);
+            }
+            org.json.JSONObject release = new org.json.JSONObject(reply.body);
+            String tag = release.optString("tag_name", "");
+            String page = release.optString("html_url", "");
+            if (tag.isEmpty()) return new Result("还没有发过正式版", "", false);
+            if (VersionCompare.isNewer(tag, own)) {
+                return new Result("有新版本 " + tag + "（当前 " + own + "）", page, true);
+            }
+            return new Result("已是最新（" + own + "）", page, false);
         } catch (Throwable error) {
-            return GhClient.describe(error);
+            return new Result(GhClient.describe(error), "", false);
         }
     }
 }

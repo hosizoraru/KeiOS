@@ -131,17 +131,16 @@
     <string name="bind_hint">搜索应用名或包名</string>
     <string name="bind_done">已绑定 %1$s</string>
     <string name="bind_cleared">已解除包名绑定</string>
-    <string name="pkg_auto">包名按应用名自动匹配</string>
-    <string name="pkg_manual">包名手动绑定</string>
     <string name="menu_probe">识别安装包包名</string>
     <string name="probe_no_apk">这个 Release 没有附 APK 文件</string>
     <string name="probe_start">正在下载 %1$s 读取包名…</string>
     <string name="probe_failed">识别失败：%1$s</string>
     <string name="probe_ok">已识别包名 %1$s，本机已安装</string>
     <string name="probe_ok_missing">识别到包名 %1$s，但本机未安装这个包</string>
-    <string name="pkg_apk">包名取自安装包</string>
-    <string name="notify_channel_name">GitHub 项目追踪刷新</string>
-    <string name="notify_channel_desc">用于展示 GitHub 项目追踪刷新进度与结果</string>
+    <string name="notify_channel_name">更新检测与进度</string>
+    <string name="notify_channel_desc">软件更新与 Fork 跟进共用一条：检测进度、结果，以及一键更新时的下载进度</string>
+    <string name="notify_busy_name">后台检测</string>
+    <string name="notify_busy_desc">检测更新期间保持运行，结束后自动消失</string>
     <string name="notify_title_running">GitHub项目追踪刷新中</string>
     <string name="notify_title_cancelled">GitHub项目追踪刷新已取消</string>
     <string name="notify_title_completed">GitHub项目追踪刷新完成</string>
@@ -243,4 +242,8 @@
     <string name="batch_action">全部更新</string>
     <string name="opt_auto_install">下载完直接装</string>
     <string name="opt_auto_install_desc">开着时下载完成直接拉起系统安装器，不再弹“现在安装？”；签名不符、包名不一致这类异常仍然会先说明。</string>
+    <string name="opt_wifi_only">仅 Wi-Fi 下载</string>
+    <string name="opt_wifi_only_desc">打开后只在无线网络下下载安装包，移动网络直接拒绝，不弹窗也不偷偷走流量；关着时在移动网络上每轮只问一次“这个包多大、要不要现在下”。</string>
+    <string name="menu_cache">检测缓存</string>
+    <string name="cache_cleared">缓存已清空，下一轮会重新拉一遍</string>
 </resources>

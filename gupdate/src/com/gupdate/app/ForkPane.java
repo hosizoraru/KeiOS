@@ -31,9 +31,6 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -99,6 +96,15 @@ final class ForkPane {
     private String login = "";
     private String scopes = "";
     private int rateLeft = -1;
+
+    /**
+     * 四个状态词只在这里写一遍：筛选提示、统计胶囊、重试行都引用它。
+     * 以前同一句话在三个地方各写一遍，改叫法时最容易只改到一半。
+     */
+    static final String S_AHEAD = "可更新";
+    static final String S_PENDING = "待核实";
+    static final String S_FAILED = "失败";
+    static final String S_UPTODATE = "已最新";
 
     private JSONArray forks;
     /**
@@ -172,7 +178,7 @@ final class ForkPane {
         root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.surface);
-        root.setPadding(dp(14), dp(12), dp(14), 0);
+        root.setPadding(dp(Theme.GAP_14), dp(Theme.GAP_12), dp(Theme.GAP_14), 0);
 
         root.addView(header());
 
@@ -183,29 +189,29 @@ final class ForkPane {
         pullHint.setGravity(Gravity.CENTER);
         pullHint.setText(act.getString(R.string.pull_hint));
         pullHint.setVisibility(View.GONE);
-        pullHint.setPadding(0, dp(4), 0, dp(6));
+        pullHint.setPadding(0, dp(Theme.GAP_4), 0, dp(Theme.GAP_6));
 
         hintView = line("", 12, Theme.textSecondary, false);
-        hintView.setPadding(0, dp(6), 0, 0);
+        hintView.setPadding(0, dp(Theme.GAP_6), 0, 0);
         hintView.setTextIsSelectable(true);
         hintView.setVisibility(View.GONE);
         root.addView(hintView);
 
         summaryHost = new LinearLayout(activity);
         summaryHost.setOrientation(LinearLayout.VERTICAL);
-        summaryHost.setPadding(0, dp(10), 0, 0);
+        summaryHost.setPadding(0, dp(Theme.GAP_10), 0, 0);
         root.addView(summaryHost);
 
         toolbar = new LinearLayout(activity);
         toolbar.setOrientation(LinearLayout.VERTICAL);
-        toolbar.setPadding(0, dp(8), 0, 0);
+        toolbar.setPadding(0, dp(Theme.GAP_8), 0, 0);
         root.addView(toolbar);
 
         scrollView = new ScrollView(activity);
         scrollView.setFillViewport(true);
         scrollView.setClipToPadding(false);
         // 底部多留一段：右下角那个一键更新按钮浮在上面，最后一排要能滚出来。
-        scrollView.setPadding(0, dp(8), 0, dp(124));
+        scrollView.setPadding(0, dp(Theme.GAP_8), 0, dp(124));
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         scrollView.addView(content, new ScrollView.LayoutParams(
@@ -232,7 +238,7 @@ final class ForkPane {
                 Gravity.BOTTOM | Gravity.END);
         // 底栏是浮起来的胶囊，按钮要落在它上面；真实高度由 MainActivity 量完回填，
         // 这里的 74dp 只是第一帧的估值（54dp 胶囊 + 8dp 内边距 + 一点气）。
-        fabParams.setMargins(0, 0, dp(16), dp(74));
+        fabParams.setMargins(0, 0, dp(Theme.GAP_16), dp(74));
         outer.addView(fab, fabParams);
 
         installPullToRefresh();
@@ -266,7 +272,7 @@ final class ForkPane {
         // 列表最后一张卡要能滚到按钮上方，不然按钮会盖住它。
         int pad = margin + button + dp(14);
         if (scrollView.getPaddingBottom() != pad) {
-            scrollView.setPadding(0, dp(8), 0, pad);
+            scrollView.setPadding(0, dp(Theme.GAP_8), 0, pad);
         }
     }
 
@@ -537,7 +543,7 @@ final class ForkPane {
             return;
         }
         if (filter != 0 && tab == TAB_UPDATE) {
-            String[] names = {"", "可更新", "待核实", "失败", "已最新"};
+            String[] names = {"", S_AHEAD, S_PENDING, S_FAILED, S_UPTODATE};
             setHint("筛选中：" + names[Math.min(filter, 4)] + " · 再点一下同一个统计格就回到全部",
                     Theme.textSecondary);
             return;
@@ -571,7 +577,7 @@ final class ForkPane {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundResource(R.drawable.bg_search);
         bar.setMinimumHeight(dp(46));
-        bar.setPadding(dp(12), 0, dp(8), 0);
+        bar.setPadding(dp(Theme.GAP_12), 0, dp(Theme.GAP_8), 0);
 
         ImageView icon = new ImageView(act);
         icon.setImageResource(R.drawable.ic_search);
@@ -585,7 +591,7 @@ final class ForkPane {
         field.setTextColor(Theme.textPrimary);
         field.setHintTextColor(Theme.textFaint);
         field.setBackground(null);
-        field.setPadding(dp(8), dp(11), 0, dp(11));
+        field.setPadding(dp(Theme.GAP_8), dp(11), 0, dp(11));
         field.setText(query);
         field.addTextChangedListener(new TextWatcher() {
             @Override
@@ -606,7 +612,7 @@ final class ForkPane {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView clear = line("清空", 13, Theme.textSecondary, false);
-        clear.setPadding(dp(10), dp(10), dp(6), dp(10));
+        clear.setPadding(dp(Theme.GAP_10), dp(Theme.GAP_10), dp(Theme.GAP_6), dp(Theme.GAP_10));
         clear.setOnClickListener(v -> {
             if (field.getText().length() > 0) field.setText("");
         });
@@ -633,7 +639,7 @@ final class ForkPane {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(8), 0, 0);
+        row.setPadding(0, dp(Theme.GAP_8), 0, 0);
         row.addView(line("已选 " + selected.size() + "/" + total, 12, Theme.textSecondary, false));
         row.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
 
@@ -668,7 +674,7 @@ final class ForkPane {
             TextView note = line("先按状态分组：可更新 → 已分叉 → 上游重写 → 待核实 → 失败 → 领先未提交 → 已最新；"
                     + "组内再按下面选的方式排。", 11.5f, Theme.textFaint, false);
             note.setLineSpacing(dp(2), 1f);
-            note.setPadding(dp(18), 0, dp(18), dp(8));
+            note.setPadding(dp(18), 0, dp(18), dp(Theme.GAP_8));
             body.addView(note);
         }
         final String[] labels = targets
@@ -841,12 +847,52 @@ final class ForkPane {
                     setHint(actionMsg, limited ? Theme.danger : Theme.textSecondary);
                     render();
                     finishNotify();
+                    if (!retryQueue.isEmpty()) {
+                        retryNext();
+                    } else if (retryTotal > 0) {
+                        retryTotal = 0;
+                        toast("失败项已重跑完");
+                    }
                 });
             } finally {
                 // 这一条自己也占一份前台服务引用，只还自己这一份。
                 CheckService.stop(act);
             }
         }).start();
+    }
+
+    /** 批量重试的队列：一条跑完接着跑下一条，不并发，免得把额度一次打空。 */
+    private final java.util.ArrayDeque<JSONObject> retryQueue = new java.util.ArrayDeque<>();
+    private int retryTotal;
+
+    private void retryFailed() {
+        if (busy) {
+            toast("正在跑，等这次跑完");
+            return;
+        }
+        if (forks == null) {
+            toast("还没有读到 fork，先刷新一次");
+            return;
+        }
+        retryQueue.clear();
+        for (int i = 0; i < forks.length(); i++) {
+            JSONObject repo = forks.optJSONObject(i);
+            if (repo == null) continue;
+            String[] r = results.get(repo.optString("full_name"));
+            if (r != null && "error".equals(r[0])) retryQueue.add(repo);
+        }
+        if (retryQueue.isEmpty()) {
+            toast("没有失败的条目");
+            return;
+        }
+        retryTotal = retryQueue.size();
+        retryNext();
+    }
+
+    private void retryNext() {
+        JSONObject repo = retryQueue.poll();
+        if (repo == null) return;
+        retryOne(repo);
     }
 
     /**
@@ -857,7 +903,7 @@ final class ForkPane {
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_header);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setPadding(dp(Theme.GAP_14), dp(Theme.GAP_12), dp(Theme.GAP_14), dp(Theme.GAP_12));
         if (tab == TAB_TARGETS) buildTargetsCard(card);
         else buildSyncCard(card);
         LinearLayout.LayoutParams segParams = new LinearLayout.LayoutParams(
@@ -889,7 +935,7 @@ final class ForkPane {
         top.addView(line("仓库同步", 17, Theme.textPrimary, true));
         TextView tag = line("API", 10.5f, Theme.accent, false);
         tag.setBackgroundResource(R.drawable.bg_tag);
-        tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tag.setPadding(dp(7), dp(Theme.GAP_2), dp(7), dp(Theme.GAP_2));
         LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tagParams.leftMargin = dp(8);
@@ -932,10 +978,20 @@ final class ForkPane {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statsParams.topMargin = dp(9);
         card.addView(stats, statsParams);
-        stats.addView(statPill("可更新", ahead, Theme.accent, 1), weight());
-        stats.addView(statPill("待核实", pending, Theme.warn, 2), weight());
-        stats.addView(statPill("失败", failed, Theme.danger, 3), weight());
-        stats.addView(statPill("已最新", upto, Theme.good, 4), weight());
+        stats.addView(statPill(S_AHEAD, ahead, Theme.accent, 1), weight());
+        stats.addView(statPill(S_PENDING, pending, Theme.warn, 2), weight());
+        stats.addView(statPill(S_FAILED, failed, Theme.danger, 3), weight());
+        stats.addView(statPill(S_UPTODATE, upto, Theme.good, 4), weight());
+        if (failed > 0 && !busy) {
+            // 失败项一条条点「重试」太慢：这里一次性把失败的排成队重跑一遍。
+            LinearLayout retryRow = new LinearLayout(act);
+            retryRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            retryParams.topMargin = dp(8);
+            retryRow.addView(pill("重试失败 " + failed + " 条", false, this::retryFailed));
+            card.addView(retryRow, retryParams);
+        }
     }
 
     private void buildTargetsCard(LinearLayout card) {
@@ -960,7 +1016,7 @@ final class ForkPane {
         top.addView(line("打包清单", 17, Theme.textPrimary, true));
         TextView tag = line("只读", 10.5f, Theme.textSecondary, false);
         tag.setBackgroundResource(R.drawable.bg_tag);
-        tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tag.setPadding(dp(7), dp(Theme.GAP_2), dp(7), dp(Theme.GAP_2));
         LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tagParams.leftMargin = dp(8);
@@ -1042,7 +1098,7 @@ final class ForkPane {
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setMinHeight(dp(30));
-        view.setPadding(dp(10), 0, dp(10), 0);
+        view.setPadding(dp(Theme.GAP_10), 0, dp(Theme.GAP_10), 0);
         view.setBackgroundResource(background);
         return view;
     }
@@ -1192,7 +1248,7 @@ final class ForkPane {
         if (tab == TAB_UPDATE) {
             LinearLayout row = new LinearLayout(act);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setPadding(0, dp(10), 0, 0);
+            row.setPadding(0, dp(Theme.GAP_10), 0, 0);
 
             if (r != null && "ahead".equals(r[0])) {
                 boolean running = full.equals(busyRepo);
@@ -1256,7 +1312,7 @@ final class ForkPane {
         view.setText(label);
         view.setTextSize(Theme.size(10.5f));
         view.setTextColor(color);
-        view.setPadding(dp(8), dp(3), dp(8), dp(3));
+        view.setPadding(dp(Theme.GAP_8), dp(3), dp(Theme.GAP_8), dp(3));
         view.setBackground(round(withAlpha(color, 0x1A), 8, withAlpha(color, 0x44)));
         return view;
     }
@@ -1321,7 +1377,7 @@ final class ForkPane {
         LinearLayout note = new LinearLayout(act);
         note.setOrientation(LinearLayout.VERTICAL);
         note.setBackgroundResource(R.drawable.bg_box);
-        note.setPadding(dp(12), dp(10), dp(12), dp(10));
+        note.setPadding(dp(Theme.GAP_12), dp(Theme.GAP_10), dp(Theme.GAP_12), dp(Theme.GAP_10));
         TextView line1 = line("打包流水线照这份清单给 fork 出 Release：哪些仓库、什么类型、哪个分支，"
                 + "都写在 G-Update 仓库 main 分支的 release-targets.json 里。手机端只读。", 11.5f,
                 Theme.textSecondary, false);
@@ -1330,7 +1386,7 @@ final class ForkPane {
         TextView line2 = line("和「仓库」页的勾选不重复：勾选只决定这台手机对比谁，不会写回仓库。",
                 11.5f, Theme.textFaint, false);
         line2.setLineSpacing(dp(3), 1f);
-        line2.setPadding(0, dp(4), 0, 0);
+        line2.setPadding(0, dp(Theme.GAP_4), 0, 0);
         note.addView(line2);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2087,7 +2143,7 @@ final class ForkPane {
         TextView body = line("两个页面共用同一份 token：在「软件更新」的菜单 → GitHub Token 里填一次，"
                 + "这里刷新时直接用。", 12, Theme.textSecondary, false);
         body.setLineSpacing(dp(3), 1f);
-        body.setPadding(0, dp(4), 0, dp(10));
+        body.setPadding(0, dp(Theme.GAP_4), 0, dp(Theme.GAP_10));
         card.addView(body);
         card.addView(pill("去填写 Token", true, this::openToken));
         return card;
@@ -2107,7 +2163,7 @@ final class ForkPane {
 
         TextView explain = line("派发打包和查运行状态都在这个仓库上，要能跑 workflow。",
                 12, Theme.textSecondary, false);
-        explain.setPadding(0, dp(2), 0, dp(10));
+        explain.setPadding(0, dp(Theme.GAP_2), 0, dp(Theme.GAP_10));
         body.addView(explain);
 
         final EditText field = new EditText(act);
@@ -2116,7 +2172,7 @@ final class ForkPane {
         field.setTextSize(Theme.size(13f));
         field.setTextColor(Theme.textPrimary);
         field.setBackgroundResource(R.drawable.bg_box);
-        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        field.setPadding(dp(Theme.GAP_12), dp(Theme.GAP_10), dp(Theme.GAP_12), dp(Theme.GAP_10));
         body.addView(field);
 
         body.addView(main.choiceRow("保存", false, v -> {
@@ -2149,7 +2205,7 @@ final class ForkPane {
         TextView text = line(sb.toString(), 12.5f, Theme.textSecondary, false);
         text.setLineSpacing(dp(4), 1f);
         text.setBackgroundResource(R.drawable.bg_box);
-        text.setPadding(dp(14), dp(12), dp(14), dp(12));
+        text.setPadding(dp(Theme.GAP_14), dp(Theme.GAP_12), dp(Theme.GAP_14), dp(Theme.GAP_12));
         body.addView(text);
         main.showSheetText("权限体检", body, false, null);
     }
@@ -2453,7 +2509,7 @@ final class ForkPane {
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setPadding(dp(Theme.GAP_14), dp(Theme.GAP_12), dp(Theme.GAP_14), dp(Theme.GAP_12));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(10);
@@ -2469,7 +2525,7 @@ final class ForkPane {
         view.setTextColor(primary ? 0xFFFFFFFF : Theme.textPrimary);
         view.setBackground(round(primary ? Theme.accent : Theme.soft, 10,
                 primary ? 0 : Theme.stroke));
-        view.setPadding(dp(14), dp(8), dp(14), dp(8));
+        view.setPadding(dp(Theme.GAP_14), dp(Theme.GAP_8), dp(Theme.GAP_14), dp(Theme.GAP_8));
         view.setOnClickListener(v -> click.run());
         return view;
     }
@@ -2585,19 +2641,8 @@ final class ForkPane {
         return count;
     }
 
-    /** 清单文件走镜像，本地直连 raw.githubusercontent.com 会超时。 */
+    /** 清单文件走镜像；本地直连 raw.githubusercontent.com 会超时。传输层统一交给 GhClient。 */
     private static String fetch(String url, int connectMs, int readMs) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(connectMs);
-        connection.setReadTimeout(readMs);
-        connection.setInstanceFollowRedirects(true);
-        connection.setRequestProperty("User-Agent", "G-Update-Android");
-        connection.setRequestProperty("Cache-Control", "no-cache");
-        int code = connection.getResponseCode();
-        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : ForkApi.read(in, 0);
-        connection.disconnect();
-        if (code != 200) throw new Exception("HTTP " + code);
-        return body;
+        return GhClient.get(url, "", "", "text/plain", connectMs, readMs).body;
     }
 }

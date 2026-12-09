@@ -105,22 +105,22 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private TextView selectionCountView;
 
     private TrackAdapter adapter;
-    private Settings settings;
-    private final List<TrackedItem> allItems = new ArrayList<>();
+    Settings settings;
+    final List<TrackedItem> allItems = new ArrayList<>();
     private final Set<String> expanded = new HashSet<>();
     private InstallFlow installFlow;
     private String focusId = "";
     /** 本次检测里有新版本的仓库，只留前 6 个，写进检测历史用。 */
     private final List<String> changedThisRun = new ArrayList<>();
     /** 上一轮检测从开始到收尾的墙钟时长，用来判断并发有没有真的跑起来。 */
-    private long lastCheckMs;
+    long lastCheckMs;
     private long checkStartedAt;
 
-    private int sortMode = SORT_RECENT;
-    private boolean orderAsc = false;
+    int sortMode = SORT_RECENT;
+    boolean orderAsc = false;
     private int filterMode = FILTER_ALL;
     /** Failed entries in the last run; drives the "retry failed" row and the clickable stat cell. */
-    private int failedCount = 0;
+    int failedCount = 0;
     private String query = "";
     private boolean checking;
     private boolean pulling;
@@ -146,11 +146,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private View screen;
 
     /** 底部面板的遮罩与卡片都归它管，Activity 不再自己持有那一层视图。 */
-    private Sheets sheets;
+    Sheets sheets;
+    /** 设置页那几张 sheet 的构建器，见 {@link SettingsSheets}。 */
+    private SettingsSheets settingsUi;
 
     /** 底栏切页：true 表示当前停在「Fork 跟进」。 */
     private boolean forkMode;
-    private ForkPane forkPane;
+    ForkPane forkPane;
     private View forkRoot;
     private DiscoverPane discoverPane;
     private View discoverRoot;
@@ -372,7 +374,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackgroundColor(Color.TRANSPARENT);
-        bottomBar.setPadding(dp(12), 0, dp(12), dp(8));
+        bottomBar.setPadding(dp(Theme.GAP_12), 0, dp(Theme.GAP_12), dp(Theme.GAP_8));
         host.addView(bottomBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM));
@@ -384,7 +386,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                         : insets.getSystemWindowInsetBottom();
             } catch (Throwable ignored) {
             }
-            view.setPadding(dp(12), 0, dp(12), nav + dp(8));
+            view.setPadding(dp(Theme.GAP_12), 0, dp(Theme.GAP_12), nav + dp(Theme.GAP_8));
             return insets;
         });
         // 胶囊是浮在内容上的：Fork 页那枚「一键更新」得抬到它上面，高度量出来再交给页面。
@@ -425,7 +427,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x59));
         capsule.setBackground(shell);
         capsule.setClipToOutline(false);
-        capsule.setPadding(dp(5), dp(4), dp(5), dp(4));
+        capsule.setPadding(dp(5), dp(Theme.GAP_4), dp(5), dp(Theme.GAP_4));
 
         String[] labels = {"软件更新", "Fork 跟进", "发现"};
         int[] icons = {R.drawable.ic_refresh, R.drawable.ic_swap, R.drawable.ic_search};
@@ -537,6 +539,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     /** 右上角的三点：两个页面都走这里，统一落到设置页。 */
+    SettingsSheets settingsUi() {
+        if (settingsUi == null) settingsUi = new SettingsSheets(this);
+        return settingsUi;
+    }
+
     void openSettings() {
         if (page != 3) settingsReturnPage = page;
         setPage(3);
@@ -569,7 +576,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             view.setTextSize(Theme.size(12f));
             view.setTextColor(Theme.dangerSoft);
             view.setBackgroundColor(0xFF0B0B0C);
-            view.setPadding(dp(16), dp(24), dp(16), dp(24));
+            view.setPadding(dp(Theme.GAP_16), dp(24), dp(Theme.GAP_16), dp(24));
             view.setTextIsSelectable(true);
             setContentView(view);
         } catch (Throwable ignored) {
@@ -1572,7 +1579,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
-    private void maybeAskNotificationPermission() {
+    void maybeAskNotificationPermission() {
         if (Build.VERSION.SDK_INT < 33) return;
         if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 == PackageManager.PERMISSION_GRANTED) {
@@ -1587,115 +1594,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 + settings.floatBehaviorLabel();
     }
 
-    private void showDisplayModeDialog() {
-        final String[] keys = {Theme.MODE_SYSTEM, Theme.MODE_LIGHT, Theme.MODE_DARK};
-        String[] labels = {
-                getString(R.string.mode_system),
-                getString(R.string.mode_light),
-                getString(R.string.mode_dark),
-        };
-        int checked = 0;
-        for (int i = 0; i < keys.length; i++) {
-            if (keys[i].equals(settings.displayMode)) checked = i;
-        }
-        showChoiceSheet(R.string.menu_display_mode, labels, checked,
-                getString(R.string.mode_hint), which -> {
-                    settings.displayMode = keys[which];
-                    settings.save(MainActivity.this);
-                    recreate();
-                });
-    }
+    void showDisplayModeDialog() { settingsUi().showDisplayModeDialog(); }
 
-    private void showNotifySettings() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
+    void showNotifySettings() { settingsUi().showNotifySettings(); }
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_header);
-        int pad = dp(14);
-        card.setPadding(pad, dp(12), pad, dp(12));
+    void showFloatBehaviorDialog() { settingsUi().showFloatBehaviorDialog(); }
 
-        TextView title = new TextView(this);
-        title.setText(R.string.notify_capability);
-        title.setTextColor(Theme.accent);
-        title.setTextSize(Theme.size(13f));
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        card.addView(title);
+    String notificationPermissionLabel() { return settingsUi().notificationPermissionLabel(); }
 
-        TextView capability = new TextView(this);
-        capability.setText(GUpdateNotify.capabilitySummary(this));
-        capability.setTextColor(Theme.textSecondary);
-        capability.setTextSize(Theme.size(11.5f));
-        capability.setLineSpacing(dp(2), 1f);
-        capability.setPadding(0, dp(5), 0, 0);
-        card.addView(capability);
-
-        TextView hint = new TextView(this);
-        hint.setText(GUpdateNotify.canUseSuperIsland(this)
-                ? R.string.notify_hint_ok
-                : R.string.notify_hint_fallback);
-        hint.setTextColor(GUpdateNotify.canUseSuperIsland(this) ? Theme.good : Theme.lime);
-        hint.setTextSize(Theme.size(11f));
-        hint.setPadding(0, dp(5), 0, 0);
-        card.addView(hint);
-        body.addView(card);
-
-        body.addView(sectionLabel(R.string.notify_section));
-        addToggleText(body, R.string.opt_super_island, getString(R.string.opt_super_island_desc),
-                settings.superIsland, value -> {
-                    settings.superIsland = value;
-                    if (value) maybeAskNotificationPermission();
-                });
-        addSheetRow(body, R.drawable.ic_share, R.string.opt_island_float,
-                settings.floatBehaviorLabel(), v -> {
-                    dismissSheet();
-                    showFloatBehaviorDialog();
-                });
-        addToggleText(body, R.string.opt_island_bypass,
-                getString(R.string.opt_island_bypass_desc), settings.islandBypass,
-                value -> settings.islandBypass = value);
-
-        body.addView(sectionLabel(R.string.notify_system_section));
-        addSheetRow(body, R.drawable.ic_check, R.string.notify_permission_title,
-                notificationPermissionLabel(), v -> openNotificationSettings());
-        addSheetRow(body, R.drawable.ic_bell, R.string.menu_notify_test,
-                getString(R.string.notify_test_desc), v -> {
-                    dismissSheet();
-                    sendTestNotification();
-                });
-
-        showSheet(R.string.menu_notify, body, true, null);
-    }
-
-    private void showFloatBehaviorDialog() {
-        final String[] keys = {"summary_only", "start_only", "start_and_finish"};
-        String[] labels = {
-                getString(R.string.float_summary_only),
-                getString(R.string.float_start_only),
-                getString(R.string.float_start_finish),
-        };
-        int checked = 2;
-        for (int i = 0; i < keys.length; i++) {
-            if (keys[i].equals(settings.islandFloatBehavior)) checked = i;
-        }
-        showChoiceSheet(R.string.opt_island_float, labels, checked,
-                getString(R.string.float_hint), which -> {
-                    settings.islandFloatBehavior = keys[which];
-                    settings.save(MainActivity.this);
-                    toast(getString(R.string.saved) + " · " + settings.floatBehaviorLabel());
-                });
-    }
-
-    private String notificationPermissionLabel() {
-        boolean granted = Build.VERSION.SDK_INT < 33
-                || checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                == PackageManager.PERMISSION_GRANTED;
-        return granted ? getString(R.string.notify_permission_on)
-                : getString(R.string.notify_permission_off);
-    }
-
-    private void openNotificationSettings() {
+    void openNotificationSettings() {
         try {
             Intent intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
             intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
@@ -1705,7 +1612,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
-    private void sendTestNotification() {
+    void sendTestNotification() {
         final GUpdateNotify.State state = new GUpdateNotify.State();
         state.total = Math.max(1, allItems.size());
         state.scope = getString(R.string.scope_all, allItems.size());
@@ -1727,7 +1634,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     // ------------------------------------------------------------ header
 
-    private void updateHeader() {
+    void updateHeader() {
         long last = TrackStore.lastCheckedAt(this);
         checkedAtView.setText(last <= 0 ? getString(R.string.never_checked) : Format.relative(last));
         boolean fallback = false;
@@ -1821,7 +1728,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         note.setTextColor(Theme.textSecondary);
         note.setTextSize(Theme.size(11.5f));
         note.setLineSpacing(dp(2), 1f);
-        note.setPadding(dp(10), 0, dp(10), dp(6));
+        note.setPadding(dp(Theme.GAP_10), 0, dp(Theme.GAP_10), dp(Theme.GAP_6));
         body.addView(note);
         int rows = 0;
         for (TrackedItem item : targets) {
@@ -1909,7 +1816,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
-    private void applyFilter() {
+    void applyFilter() {
         List<TrackedItem> visible = new ArrayList<>();
         String needle = query.toLowerCase(Locale.ROOT);
         for (TrackedItem item : allItems) {
@@ -2014,43 +1921,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * Sort basis and direction used to be two menu rows and two sheets; they are one decision, so
      * they are one sheet. Tapping any row applies immediately, no confirm step.
      */
-    private void showSortSheet() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        TextView hint = sectionLabel(R.string.sort_title);
-        body.addView(hint);
-        final String[] labels = {
-                getString(R.string.sort_recent),
-                getString(R.string.sort_name),
-                getString(R.string.sort_update),
-        };
-        for (int i = 0; i < labels.length; i++) {
-            final int which = i;
-            body.addView(choiceRow(labels[i], sortMode == which, v -> {
-                dismissSheet();
-                sortMode = which;
-                settings.sortMode = which;
-                settings.save(MainActivity.this);
-                applyFilter();
-                updateHeader();
-            }));
-        }
-        body.addView(sectionLabel(R.string.menu_order));
-        for (int i = 0; i < 2; i++) {
-            final boolean ascending = i == 0;
-            body.addView(choiceRow(
-                    getString(ascending ? R.string.order_asc : R.string.order_desc),
-                    orderAsc == ascending, v -> {
-                        dismissSheet();
-                        orderAsc = ascending;
-                        settings.orderAsc = orderAsc;
-                        settings.save(MainActivity.this);
-                        applyFilter();
-                        updateHeader();
-                    }));
-        }
-        showSheet(R.string.menu_sort, body, false, null);
-    }
+    void showSortSheet() { settingsUi().showSortSheet(); }
 
     /**
      * Four filters, laid out flat in the header instead of behind a sheet. They are mutually
@@ -2239,69 +2110,19 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     /** 两页的检测结论合成一句，设置页那行副标题用。 */
-    private String overviewSummary() {
-        int updates = 0;
-        for (TrackedItem item : allItems) {
-            if (!item.supported() || item.latestTag.isEmpty()) continue;
-            String installed = installedVersion(item.packageName);
-            if (installed.isEmpty()) continue;
-            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updates++;
-        }
-        int[] fork = forkPane == null ? new int[]{0, 0, 0} : forkPane.snapshot();
-        long at = TrackStore.lastCheckedAt(this);
-        if (updates == 0 && fork[2] == 0 && failedCount == 0) return "还没有跑过检测";
-        return "软件 " + updates + " 个可升级 · Fork " + fork[0] + " 个可快进"
-                + (at > 0 ? " · " + Format.relative(at) : "");
-    }
+    String overviewSummary() { return settingsUi().overviewSummary(); }
 
-    private void showOverview() {
-        StringBuilder sb = new StringBuilder();
-        int updates = 0;
-        int latest = 0;
-        for (TrackedItem item : allItems) {
-            if (!item.supported() || item.latestTag.isEmpty()) continue;
-            String installed = installedVersion(item.packageName);
-            if (installed.isEmpty()) continue;
-            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updates++;
-            else latest++;
-        }
-        int[] fork = forkPane == null ? new int[]{0, 0, 0} : forkPane.snapshot();
-        sb.append("软件更新：").append(allItems.size()).append(" 个跟踪项，")
-                .append(updates).append(" 个可升级，").append(latest).append(" 个已最新")
-                .append(failedCount > 0 ? "，" + failedCount + " 个失败" : "")
-                .append('\n');
-        sb.append("Fork 跟进：比过 ").append(fork[2]).append(" 个，")
-                .append(fork[0]).append(" 个可快进")
-                .append(fork[1] > 0 ? "，" + fork[1] + " 个失败" : "").append('\n');
-        sb.append("\n点开对应的一页能看具体是哪几条。");
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        TextView view = new TextView(this);
-        view.setText(sb.toString().trim());
-        view.setTextColor(Theme.textPrimary);
-        view.setTextSize(13.5f);
-        view.setLineSpacing(dp(4), 1f);
-        int pad = dp(14);
-        view.setPadding(pad, pad, pad, pad);
-        body.addView(view);
-        showSheet(R.string.menu_overview, body, false, null);
-    }
+    void showOverview() { settingsUi().showOverview(); }
 
     /** 自己的新版本：一次请求，结果用 toast 说清，不额外发通知。 */
-    private void checkSelfUpdate() {
-        final String token = TrackStore.token(this);
-        new Thread(() -> {
-            final String message = SelfUpdate.check(this, token);
-            runOnUiThread(() -> toast(message));
-        }).start();
-    }
+    void checkSelfUpdate() { settingsUi().checkSelfUpdate(); }
 
-    private interface IntSink {
+    interface IntSink {
         void onPick(int index);
     }
 
     /** Same bottom-sheet grammar as the main menu: one row per option, tick on the active one. */
-    private void showChoiceSheet(int titleRes, String[] labels, int checked, String hint,
+    void showChoiceSheet(int titleRes, String[] labels, int checked, String hint,
                                  final IntSink sink) {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -2310,7 +2131,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             note.setText(hint);
             note.setTextColor(Theme.textSecondary);
             note.setTextSize(Theme.size(11.5f));
-            note.setPadding(dp(10), 0, dp(10), dp(6));
+            note.setPadding(dp(Theme.GAP_10), 0, dp(Theme.GAP_10), dp(Theme.GAP_6));
             body.addView(note);
         }
         for (int i = 0; i < labels.length; i++) {
@@ -2327,7 +2148,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(18), dp(13), dp(16), dp(13));
+        row.setPadding(dp(18), dp(13), dp(Theme.GAP_16), dp(13));
         TextView text = new TextView(this);
         text.setText(label);
         text.setTextSize(Theme.size(15f));
@@ -2352,112 +2173,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return getString(R.string.sort_recent);
     }
 
-    private void showHistory() {
-        List<String> history = TrackStore.history(this);
-        StringBuilder sb = new StringBuilder();
-        if (history.isEmpty()) {
-            sb.append(getString(R.string.history_empty));
-        } else {
-            int limit = Math.min(history.size(), 12);
-            for (int i = 0; i < limit; i++) {
-                String[] parts = history.get(i).split("\\|");
-                if (parts.length < 3) continue;
-                long time = 0L;
-                try {
-                    time = Long.parseLong(parts[0]);
-                } catch (NumberFormatException ignored) {
-                }
-                sb.append(Format.clock(time))
-                        .append("   成功 ").append(parts[1])
-                        .append(" · 失败 ").append(parts[2]);
-                if (parts.length > 3 && !parts[3].trim().isEmpty()) {
-                    sb.append("\n        有新版：").append(parts[3]);
-                }
-                sb.append('\n');
-            }
-        }
-        Ui.message(this, getString(R.string.history_title), sb.toString().trim());
-    }
+    void showHistory() { settingsUi().showHistory(); }
 
-    private void showDebug() {
-        final String text = debugText();
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, dp(2), 0, dp(2));
-
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(Theme.size(12f));
-        view.setTextColor(Theme.textPrimary);
-        view.setTypeface(android.graphics.Typeface.MONOSPACE);
-        view.setTextIsSelectable(true);
-        view.setLineSpacing(dp(4), 1f);
-        view.setBackgroundResource(R.drawable.bg_header);
-        int pad = dp(14);
-        view.setPadding(pad, pad, pad, pad);
-        body.addView(view);
-
-        addSheetRow(body, R.drawable.ic_share, R.string.debug_copy, "整段文本进剪贴板", v -> {
-            copy(text);
-            toast("诊断信息已复制");
-        });
-        addSheetRow(body, R.drawable.ic_download, R.string.debug_export,
-                "写进 下载/" + DownloadHelper.FOLDER, v -> {
-                    dismissSheet();
-                    exportDebug(text);
-                });
-
-        showSheet(R.string.debug_title, body, false, null);
-    }
+    void showDebug() { settingsUi().showDebug(); }
 
     /** 诊断正文：一行一件事，能直接贴进 issue 或聊天窗口。 */
-    private String debugText() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("G-Update ").append(appVersion()).append('\n');
-        sb.append("机型 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(" · Android ").append(Build.VERSION.RELEASE)
-                .append("（SDK ").append(Build.VERSION.SDK_INT).append("）\n");
-        sb.append("时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
-                .format(new Date())).append('\n');
-        sb.append("跟踪项 ").append(allItems.size()).append(" 项\n");
-        sb.append("抓取方式 GitHub API（403 时自动 Atom 兜底）")
-                .append(TextUtils.isEmpty(TrackStore.token(this)) ? "（无 token）" : "（已填 token）")
-                .append('\n');
-        sb.append("上次检测 ").append(TrackStore.lastCheckedAt(this) <= 0
-                ? "从未" : Format.clock(TrackStore.lastCheckedAt(this)))
-                .append(lastCheckMs > 0
-                        ? " · 耗时 " + String.format(Locale.CHINA, "%.1f", lastCheckMs / 1000.0) + " 秒"
-                        : "")
-                .append(" · 并发 ").append(UpdateChecker.parallelism(TrackStore.token(this)))
-                .append('\n');
-        int errors = 0;
-        for (TrackedItem item : allItems) {
-            if (!item.error.isEmpty()) errors++;
-        }
-        sb.append("失败项 ").append(errors).append(" 项\n");
-        sb.append("GitHub 额度 ").append(UpdateChecker.rateSummary()).append('\n');
-        sb.append("权限 ").append(Perm.summary(this)).append('\n');
-        sb.append("显示模式 ").append(Theme.label(settings))
-                .append(" · 启动检测 ").append(settings.autoCheckOnLaunch ? "开" : "关")
-                .append(" · 外部下载 ").append(settings.externalDownload ? "开" : "关").append('\n');
-        if (errors > 0) {
-            sb.append("\n最近错误\n");
-            int shown = 0;
-            for (TrackedItem item : allItems) {
-                if (item.error.isEmpty()) continue;
-                sb.append("· ").append(item.displayName()).append("：").append(item.error).append('\n');
-                if (++shown >= 8) break;
-            }
-        }
-        String crash = Crash.latest(this);
-        sb.append("\n上次崩溃 ").append(crash.isEmpty() ? "无" : "有记录").append('\n');
-        if (!crash.isEmpty()) {
-            sb.append(crash.length() > 1200 ? crash.substring(0, 1200) + "\n…" : crash);
-        }
-        return sb.toString();
-    }
+    String debugText() { return settingsUi().debugText(); }
 
-    private String appVersion() {
+    String appVersion() {
         try {
             android.content.pm.PackageInfo info =
                     getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -2468,7 +2191,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     /** 导出成 txt：Q 以上走 MediaStore 写「下载/G-Update」，更老的直接写公共目录。 */
-    private void exportDebug(String text) {
+    void exportDebug(String text) {
         String name = "gupdate-debug-"
                 + new SimpleDateFormat("yyMMdd-HHmm", Locale.CHINA).format(new Date()) + ".txt";
         try {
@@ -2509,42 +2232,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     // ------------------------------------------------------------ check settings sheet
 
-    private void showCheckSettings() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
+    void showCheckSettings() { settingsUi().showCheckSettings(); }
 
-        body.addView(summaryBox());
-        body.addView(sectionLabel(R.string.check_strategy));
-
-        addToggle(body, R.string.opt_prerelease_all, R.string.opt_prerelease_all_desc,
-                settings.prereleaseAll, value -> settings.prereleaseAll = value);
-        addToggle(body, R.string.opt_prerelease_sub, R.string.opt_prerelease_sub_desc,
-                settings.prereleaseSub, value -> settings.prereleaseSub = value);
-        addToggle(body, R.string.opt_aggressive, R.string.opt_aggressive_desc,
-                settings.aggressiveFilter, value -> settings.aggressiveFilter = value);
-        addToggle(body, R.string.opt_precise, R.string.opt_precise_desc,
-                settings.preciseVersion, value -> settings.preciseVersion = value);
-        addToggle(body, R.string.opt_scan_system, R.string.opt_scan_system_desc,
-                settings.scanSystem, value -> settings.scanSystem = value);
-        addToggle(body, R.string.opt_deep, R.string.opt_deep_desc,
-                settings.deepProfile, value -> settings.deepProfile = value);
-
-        body.addView(sectionLabel(R.string.download_section));
-        addToggle(body, R.string.opt_external_download, R.string.opt_external_download_desc,
-                settings.externalDownload, value -> {
-                    settings.externalDownload = value;
-                    settings.save(this);
-                });
-        addToggle(body, R.string.opt_auto_install, R.string.opt_auto_install_desc,
-                settings.autoInstall, value -> {
-                    settings.autoInstall = value;
-                    settings.save(this);
-                });
-
-        showSheet(R.string.menu_check_settings, body, true, null);
-    }
-
-    private View summaryBox() {
+    View summaryBox() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundResource(R.drawable.bg_header);
@@ -2571,14 +2261,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         LinearLayout first = new LinearLayout(this);
         first.setOrientation(LinearLayout.HORIZONTAL);
-        first.setPadding(0, dp(10), 0, 0);
+        first.setPadding(0, dp(Theme.GAP_10), 0, 0);
         first.addView(summaryCell(R.string.settings_tracked, allItems.size() + " 项"));
         first.addView(summaryCell(R.string.settings_fetch, "API + Atom 兜底"));
         box.addView(first);
 
         LinearLayout second = new LinearLayout(this);
         second.setOrientation(LinearLayout.HORIZONTAL);
-        second.setPadding(0, dp(8), 0, 0);
+        second.setPadding(0, dp(Theme.GAP_8), 0, 0);
         second.addView(summaryCell(R.string.settings_entry, getString(R.string.settings_registered)));
         second.addView(summaryCell(R.string.settings_scope, "Release"));
         box.addView(second);
@@ -2589,7 +2279,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setBackgroundResource(R.drawable.bg_box);
-        cell.setPadding(dp(10), dp(8), dp(10), dp(8));
+        cell.setPadding(dp(Theme.GAP_10), dp(Theme.GAP_8), dp(Theme.GAP_10), dp(Theme.GAP_8));
         TextView label = new TextView(this);
         label.setText(labelRes);
         label.setTextColor(Theme.textSecondary);
@@ -2603,7 +2293,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         cell.addView(valueView);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        params.setMargins(dp(4), 0, dp(4), 0);
+        params.setMargins(dp(Theme.GAP_4), 0, dp(Theme.GAP_4), 0);
         cell.setLayoutParams(params);
         return cell;
     }
@@ -2626,7 +2316,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         explain.setTextSize(Theme.size(12f));
         explain.setLineSpacing(dp(3), 1f);
         explain.setBackgroundResource(R.drawable.bg_box);
-        explain.setPadding(dp(12), dp(10), dp(12), dp(10));
+        explain.setPadding(dp(Theme.GAP_12), dp(Theme.GAP_10), dp(Theme.GAP_12), dp(Theme.GAP_10));
         LinearLayout.LayoutParams explainParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         explainParams.topMargin = dp(10);
@@ -2636,7 +2326,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         tokenLabel.setText(R.string.token_title);
         tokenLabel.setTextColor(Theme.textSecondary);
         tokenLabel.setTextSize(Theme.size(12f));
-        tokenLabel.setPadding(0, dp(12), 0, dp(6));
+        tokenLabel.setPadding(0, dp(Theme.GAP_12), 0, dp(Theme.GAP_6));
         body.addView(tokenLabel);
 
         final EditText tokenInput = new EditText(this);
@@ -2647,21 +2337,21 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         tokenInput.setSingleLine(true);
         tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenInput.setBackgroundResource(R.drawable.bg_box);
-        tokenInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tokenInput.setPadding(dp(Theme.GAP_10), dp(Theme.GAP_8), dp(Theme.GAP_10), dp(Theme.GAP_8));
         body.addView(tokenInput);
 
         TextView quota = new TextView(this);
         quota.setText("当前额度：" + UpdateChecker.rateSummary());
         quota.setTextColor(Theme.textFaint);
         quota.setTextSize(Theme.size(11.5f));
-        quota.setPadding(dp(2), dp(8), 0, 0);
+        quota.setPadding(dp(Theme.GAP_2), dp(Theme.GAP_8), 0, 0);
         body.addView(quota);
 
         TextView clear = new TextView(this);
         clear.setText("清除 Token");
         clear.setTextColor(Theme.danger);
         clear.setTextSize(Theme.size(12.5f));
-        clear.setPadding(dp(2), dp(12), 0, dp(4));
+        clear.setPadding(dp(Theme.GAP_2), dp(Theme.GAP_12), 0, dp(Theme.GAP_4));
         clear.setOnClickListener(v -> {
             tokenInput.setText("");
             TrackStore.setToken(this, "");
@@ -2884,7 +2574,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         action.setTextColor(Theme.accent);
         action.setTextSize(Theme.size(13f));
         action.setTypeface(action.getTypeface(), android.graphics.Typeface.BOLD);
-        action.setPadding(dp(10), dp(6), dp(4), dp(6));
+        action.setPadding(dp(Theme.GAP_10), dp(Theme.GAP_6), dp(Theme.GAP_4), dp(Theme.GAP_6));
         action.setOnClickListener(v -> {
             if (pendingUndo != null) pendingUndo.run();
             hideUndo();
@@ -2894,7 +2584,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.gravity = Gravity.BOTTOM;
-        params.setMargins(dp(12), 0, dp(12), dp(16));
+        params.setMargins(dp(Theme.GAP_12), 0, dp(Theme.GAP_12), dp(Theme.GAP_16));
         root.addView(bar, params);
         undoBar = bar;
         bar.setTranslationY(dp(24));
@@ -2999,7 +2689,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     // 面板的遮罩、卡片、标题行、菜单行都在 Sheets 里；这里只留同名委托，
     // 调用点和以前完全一致，Activity 少掉两百多行视图搭建。
 
-    private void showSheet(int titleRes, View body, boolean tall, final Runnable onSave) {
+    void showSheet(int titleRes, View body, boolean tall, final Runnable onSave) {
         sheets.show(titleRes, body, tall, onSave);
     }
 
@@ -3023,7 +2713,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return screen;
     }
 
-    private void dismissSheet() {
+    void dismissSheet() {
         sheets.dismiss();
     }
 
@@ -3031,7 +2721,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return sheets.quickAction(iconRes, getString(labelRes), listener);
     }
 
-    private void addSheetRow(LinearLayout parent, int iconRes, int titleRes, String subtitle,
+    void addSheetRow(LinearLayout parent, int iconRes, int titleRes, String subtitle,
                              View.OnClickListener listener) {
         addSheetRowText(parent, iconRes, getString(titleRes), subtitle, listener);
     }
@@ -3043,12 +2733,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
 
-    private void addToggle(LinearLayout parent, int titleRes, int descRes, boolean value,
+    void addToggle(LinearLayout parent, int titleRes, int descRes, boolean value,
                            final BoolSink sink) {
         addToggleRow(parent, titleRes, getText(descRes), value, sink);
     }
 
-    private void addToggleText(LinearLayout parent, int titleRes, CharSequence descText,
+    void addToggleText(LinearLayout parent, int titleRes, CharSequence descText,
                                boolean value, final BoolSink sink) {
         addToggleRow(parent, titleRes, descText, value, sink);
     }
@@ -3057,13 +2747,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
      * 一行开关：点标题、点说明、点右侧留白都切同一个开关，不再只有那枚小滑钮能按。
      * 开关自己仍是独立控件——它吃掉的点击不会再冒泡成第二次切换。
      */
-    private void addToggleRow(LinearLayout parent, int titleRes, CharSequence descText,
+    void addToggleRow(LinearLayout parent, int titleRes, CharSequence descText,
                               boolean value, final BoolSink sink) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         // 左右留出 8dp 让水波纹有地方扩散，上下 >=48dp 保证点得到
-        row.setPadding(dp(8), dp(12), dp(8), dp(12));
+        row.setPadding(dp(Theme.GAP_8), dp(Theme.GAP_12), dp(Theme.GAP_8), dp(Theme.GAP_12));
         row.setMinimumHeight(dp(48));
 
         LinearLayout texts = new LinearLayout(this);
@@ -3099,7 +2789,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         parent.addView(row);
     }
 
-    private interface BoolSink {
+    interface BoolSink {
         void set(boolean value);
     }
 
@@ -3109,7 +2799,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         label.setTextColor(Theme.textPrimary);
         label.setTextSize(Theme.size(16f));
         label.setTypeface(null, android.graphics.Typeface.BOLD);
-        label.setPadding(dp(2), dp(12), 0, dp(4));
+        label.setPadding(dp(Theme.GAP_2), dp(Theme.GAP_12), 0, dp(Theme.GAP_4));
         return label;
     }
 
@@ -3137,7 +2827,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         bg.setCornerRadius(dp(18));
         bg.setStroke(1, Theme.stroke);
         card.setBackground(bg);
-        card.setPadding(dp(6), dp(6), dp(6), dp(6));
+        card.setPadding(dp(Theme.GAP_6), dp(Theme.GAP_6), dp(Theme.GAP_6), dp(Theme.GAP_6));
 
         PopupWindow window = new PopupWindow(card, dp(228),
                 ViewGroup.LayoutParams.WRAP_CONTENT, true);
@@ -3201,7 +2891,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(12), dp(14), dp(12));
+        row.setPadding(dp(Theme.GAP_12), dp(Theme.GAP_12), dp(Theme.GAP_14), dp(Theme.GAP_12));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
@@ -3282,7 +2972,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 });
     }
 
-    private String installedVersion(String packageName) {
+    String installedVersion(String packageName) {
         if (packageName == null || packageName.trim().isEmpty()) return "";
         String key = packageName.trim();
         long now = System.currentTimeMillis();
@@ -3315,7 +3005,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         }
     }
 
-    private void copy(String text) {
+    void copy(String text) {
         ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (manager == null) return;
         manager.setPrimaryClip(ClipData.newPlainText("kei", text));
@@ -3326,11 +3016,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return settings;
     }
 
-    private void toast(String text) {
+    void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
 
-    private int dp(int value) {
+    int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 

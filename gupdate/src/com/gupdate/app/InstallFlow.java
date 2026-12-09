@@ -139,9 +139,19 @@ final class InstallFlow {
             act.openUrl(asset.url);
             return;
         }
+        Settings settings = act.settingsNow();
+        // 流量把关：开了「仅 Wi‑Fi 下载」就到这里为止；没开而在移动网络上，本轮问一次。
+        if (Traffic.blocked(act, settings)) {
+            toast("已开启「仅 Wi-Fi 下载」，等连上无线再下");
+            return;
+        }
+        if (!quiet && Traffic.metered(act) && settings != null
+                && !Traffic.askOnce(act, asset.size,
+                asset.name == null ? "" : asset.name, () -> download(item, asset, true))) {
+            return;
+        }
         // 外部下载器开关：开着就不碰内置下载，直接把直链丢给系统浏览器，
         // 让浏览器 / 第三方下载器自己接（它们有自己的续传、多线程和目录选择）。
-        Settings settings = act.settingsNow();
         if (settings != null && settings.externalDownload) {
             toast("已交给系统浏览器下载");
             act.openUrl(asset.url);
@@ -203,6 +213,15 @@ final class InstallFlow {
             act.showBatchSheet(items);
             return;
         }
+        if (Traffic.blocked(act, settings)) {
+            toast("已开启「仅 Wi-Fi 下载」，等连上无线再批量下");
+            return;
+        }
+        if (Traffic.metered(act) && settings != null && !Traffic.askOnce(act,
+                totalSize(items), "这 " + items.size() + " 个安装包",
+                () -> batch(items))) {
+            return;
+        }
         if (batchRunning) {
             toast("上一批还在下，等它跑完");
             return;
@@ -227,6 +246,16 @@ final class InstallFlow {
         toast(TokenFetch.usable(TrackStore.token(act))
                 ? "已排入 " + queued + " 个下载，一个下完自动接下一个"
                 : "已排入 " + queued + " 个下载，逐个进行，进度看通知栏");
+    }
+
+    /** 批量确认时要报个总量，用户才知道这一下要花多少流量。 */
+    private static long totalSize(java.util.List<TrackedItem> items) {
+        long total = 0;
+        for (TrackedItem item : items) {
+            TrackedItem.Asset asset = AssetPicker.pick(item, item.packageName);
+            if (asset != null && asset.size > 0) total += asset.size;
+        }
+        return total;
     }
 
     private void startNextBatch() {

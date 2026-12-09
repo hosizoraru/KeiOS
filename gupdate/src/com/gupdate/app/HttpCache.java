@@ -169,6 +169,29 @@ final class HttpCache {
         }
     }
 
+    /** 设置页显示「缓存 xx」用：直接报文件体积，不解析 JSON。 */
+    static synchronized long size(Context context) {
+        try {
+            File file = new File(context.getFilesDir(), FILE);
+            return file.exists() ? file.length() : 0L;
+        } catch (Throwable error) {
+            return 0L;
+        }
+    }
+
+    /** 手动清理：把内存里的副本和磁盘文件一起丢掉，下一轮全部走 200 重取。 */
+    static synchronized void clear(Context context) {
+        root = new JSONObject();
+        dirty = false;
+        try {
+            File file = new File(context.getFilesDir(), FILE);
+            if (file.exists()) file.delete();
+            File temp = new File(context.getFilesDir(), FILE + ".tmp");
+            if (temp.exists()) temp.delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void write(Context context, String json) {
         File target = new File(context.getFilesDir(), FILE);
         File temp = new File(context.getFilesDir(), FILE + ".tmp");

@@ -39,8 +39,9 @@ JAVA_HOME=/home/user/build/jdk21 ANDROID_SDK_ROOT=/home/user/build/sdk ./build.s
 4. 单文件不超过 3500 行，超了先拆；`python3 tools/size-check.py` 只拦新增。
 5. 已知问题记在 `tools/size-baseline.txt`，只减不增。
 6. 改完必须 `./build.sh` 通过再交付；死代码先看 `python3 tools/scan.py`。
-7. 网络请求只许在 `UpdateChecker` / `ForkApi` / `DiscoverPane` / `TokenFetch` / `AppDetailActivity`；
-   `MainActivity` 一联网就得等，主路径就废了。`python3 tools/rules.py` 会拦。
+7. 网络请求只许在 `GhClient`（唯一的 HTTP 层）和它那几个薄壳（`UpdateChecker` / `ForkApi` /
+   `DiscoverPane` / `TokenFetch` / `SelfUpdate` / `AppDetailActivity`）里；`MainActivity` 一联网就得等，
+   主路径就废了。`python3 tools/rules.py` 会拦。新增网络代码前先看 `GhClient` 有没有能直接用的口子。
 8. 颜色只从 `Theme` 或 `?attr/k*` 取；`res/layout` 里出现 `#rrggbb` 一律算违规。
 9. 交付前跑一次 `tools/check.sh`（规则 → 行数 → 测试 → 构建），比单独 build 多花两秒。
 
@@ -57,6 +58,11 @@ JAVA_HOME=/home/user/build/jdk21 ANDROID_SDK_ROOT=/home/user/build/sdk ./build.s
 7. 批量：header 下方出现「有 N 个更新可用 · 全部更新」，点它按顺序一个个下，中途失败不影响后面的。
 8. 设置 → 软件更新 → 打开「下载完直接装」：下完不弹确认，直接进安装器；签名不符仍会先说明。
 9. 发现页：搜一个词，滚到底有「加载更多」，翻两页不重复、不串查询；空结果有提示。
-10. 设置页：三块卡片、侧滑返回、底栏隐藏；Fork 页权限体检与排序仍在。
+10. 设置页：三块卡片、侧滑返回、底栏隐藏；Fork 页权限体检与排序仍在。四张 sheet（排序 / 显示模式 /
+    通知 / 检测设置）都要点开一遍——它们已搬到 `SettingsSheets`，转发壳只剩一行。
+11. 流量：断掉 Wi‑Fi 用移动网络点更新 → 弹一次「正在使用移动网络」确认；打开「仅 Wi-Fi 下载」后
+    再点 → 直接拒绝，不发请求。
+12. 本次检测结果：三行都点得进对应页；设置里「检查新版本」有新版本时给「打开发布页 / 复制链接」。
+13. Fork 更新页：故意断网让几条失败 → 顶部出现「重试失败 N 条」，点一下会一条条重跑完。
 
 任何一条不过，先修再发版；没跑完的条目要写进 Release 说明，不要当成已验证。
