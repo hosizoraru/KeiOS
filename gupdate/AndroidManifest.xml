@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="com.gupdate.app"
-    android:versionCode="91"
-    android:versionName="1.13.49">
+    android:versionCode="92"
+    android:versionName="1.13.50">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -14,6 +14,9 @@
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 前台服务里那一跑还要自己做 socket 请求：屏幕一灭系统会进浅睡，网络被挂起，
+         前台服务本身也挡不住。只在检测跑的这几分钟里拿一把部分唤醒锁。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
         <intent>

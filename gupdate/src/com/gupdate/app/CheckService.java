@@ -30,6 +30,8 @@ public final class CheckService extends Service {
     private static final long WATCHDOG_MS = 8L * 60L * 1000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** 检测期间的部分唤醒锁：只在这几分钟里拿，服务一停就放。 */
+    private android.os.PowerManager.WakeLock lock;
 
     static void start(Context context, int total) {
         start(context, null, total);
@@ -84,13 +86,46 @@ public final class CheckService extends Service {
         }
         handler.removeCallbacksAndMessages(null);
         handler.postDelayed(Watchdog, WATCHDOG_MS);
+        holdWakeLock();
         return START_NOT_STICKY;
+    }
+
+    /**
+     * 拿一把部分唤醒锁，只管「CPU 别睡、网络别被挂起」。
+     *
+     * <p>前台服务能挡住系统的后台冻结，但屏幕一灭设备进浅睡时，网络还是会被挂起：这时
+     * 「软件更新」那边走的是系统的下载管理器（它自己有唤醒锁）照常推进，而 Fork 这一跑是
+     * 应用自己发的 socket，全都停在那儿——表现就是一键检测切后台后，软件更新在动、
+     * Fork 那条一直停在原地。锁带超时，服务结束即释放，不会多耗电。
+     */
+    private void holdWakeLock() {
+        try {
+            if (lock != null && lock.isHeld()) return;
+            android.os.PowerManager power =
+                    (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (power == null) return;
+            lock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "GUpdate:check");
+            lock.setReferenceCounted(false);
+            lock.acquire(WATCHDOG_MS + 60L * 1000L);
+        } catch (Throwable error) {
+            // 拿不到锁只是没这层保护，检测照样跑。
+            Crash.note(this, "唤醒锁失败：" + error);
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (lock != null && lock.isHeld()) lock.release();
+        } catch (Throwable ignored) {
+        }
+        lock = null;
     }
 
     private final Runnable Watchdog = new Runnable() {
         @Override
         public void run() {
             Crash.note(CheckService.this, "检测超过 8 分钟未结束，前台服务自行退出");
+            releaseWakeLock();
             stopSelf();
         }
     };
@@ -98,6 +133,7 @@ public final class CheckService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        releaseWakeLock();
         super.onDestroy();
     }
 }

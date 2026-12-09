@@ -76,6 +76,9 @@ final class ForkPane {
     /** 一轮对比的总预算：够跑完二十来条，又不至于让界面无限停在「正在对比」。 */
     private static final long RUN_BUDGET_MS = 150000L;
 
+    /** 多久没有任何进展就算「被打断」：切回前台或再次点刷新时据此作废重跑。 */
+    private static final long STALL_MS = 30000L;
+
     private final Activity act;
     private final MainActivity main;
     private final SharedPreferences prefs;
@@ -124,6 +127,10 @@ final class ForkPane {
     private long lastAt;
     private boolean busy;
     private long busySince;
+    /** 最近一次「有进展」的时间：进度条动过、通知换过数字都算。切回前台靠它判断是不是被打断。 */
+    private volatile long progressAt;
+    /** 想跑但当时跑不了（已经在跑 / 在后台）：留个记号，等能跑的时候补上。 */
+    private boolean pendingKick;
     private boolean autoTried;
     private String busyRepo = "";
     private String actionMsg = "";
@@ -270,7 +277,17 @@ final class ForkPane {
      */
     boolean startRefreshQuietly() {
         main.skipPendingLaunchCheck();
-        if (busy || token().isEmpty()) return false;
+        if (busy) {
+            // 上一轮很久没进展（后台被冻住 / 线程没了）：别让「正在跑」把新请求挡回去，
+            // 作废它、这一轮重开。
+            if (System.currentTimeMillis() - progressAt >= STALL_MS) {
+                abandonRun("上一轮没有进展，重开");
+            } else {
+                pendingKick = true;
+                return false;
+            }
+        }
+        if (token().isEmpty()) return false;
         refreshAll();
         return true;
     }
@@ -397,6 +414,8 @@ final class ForkPane {
     /** 底栏切回来时调用：没刷新过就自动跑一次——但「启动时自动检测」关着的时候不跑。 */
     void onShown() {
         recoverStaleRun();
+        // 先给后台被打断的那一轮收个尾：切回这一页本身就该是一次「回来看看」。
+        onForeground();
         if (!main.autoCheckOnLaunch()) {
             if (!busy && results.isEmpty() && actionMsg.isEmpty()) {
                 actionMsg = "自动检测已关闭，点右上角刷新手动对比";
@@ -1327,6 +1346,8 @@ final class ForkPane {
         lastError = "";
         cancelRequested = false;
         busySince = System.currentTimeMillis();
+        progressAt = busySince;
+        pendingKick = false;
         final int gen = ++runGen;
         setHint("正在读取账号…", Theme.textSecondary);
         render();
@@ -1335,6 +1356,7 @@ final class ForkPane {
         armWatchdog(gen);
 
         new Thread(() -> {
+            try {
             Map<String, String[]> fresh =
                     new java.util.concurrent.ConcurrentHashMap<>();
             runPartial = fresh;
@@ -1385,6 +1407,9 @@ final class ForkPane {
                     String branch = repo.optString("default_branch", "main");
                     String kind = detectKind(full, branch);
                     if (kind.length() > 0) kinds.put(full, kind);
+                    // 这一段是串行的、一条一次请求，二十来条能走半分钟：也算「有进展」，
+                    // 不然切回前台会误判成被打断。
+                    progressAt = System.currentTimeMillis();
                 }
                 saveKinds();
 
@@ -1413,6 +1438,7 @@ final class ForkPane {
                             // 这一跑已经收尾（超时闹钟先响过了）就什么都不做：
                             // 否则会把「正在对比 24/25」和 96% 的通知重新贴回界面，看起来像卡死。
                             if (gen != runGen || !busy) return;
+                            progressAt = System.currentTimeMillis();
                             setHint("正在对比 " + current + "/" + total + "：" + full,
                                     Theme.textSecondary);
                             ForkNotify.progress(act, current, total, aheadCount(),
@@ -1452,7 +1478,8 @@ final class ForkPane {
                 busy = false;
                 busySince = 0;
                 cancelRequested = false;
-                CheckService.stop(act);
+                // 前台服务的引用不在这里放：那一份由跑这条链的线程在 finally 里还，
+                // 界面这层管不管得上都不影响服务计数。
                 if (cancelled) {
                     // 取消也保留了已经比完的那部分：不更新时间戳，但状态不再是「刷新中」。
                     results.putAll(fresh);
@@ -1483,7 +1510,18 @@ final class ForkPane {
                 }
                 runPartial = null;
                 render();
+                // 跑着的时候又被要求刷一次（顶栏那一枚两页一起刷）：这一轮刚收尾，把排队的那次接上。
+                if (pendingKick) {
+                    pendingKick = false;
+                    new Handler(Looper.getMainLooper()).postDelayed(ForkPane.this::refreshAll, 300L);
+                }
             });
+            } finally {
+                // 每一轮只释放自己那一份前台服务引用。收尾走没走到界面都无所谓，
+                // 这里必还一次——否则引用计数会漂移：要么服务提前停（后台被冻住、跑一半没了），
+                // 要么永远不停（一直在通知栏挂着，耗电）。
+                CheckService.stop(act);
+            }
         }).start();
     }
 
@@ -1502,7 +1540,7 @@ final class ForkPane {
             busy = false;
             busySince = 0;
             cancelRequested = false;
-            CheckService.stop(act);
+            // 服务引用留给跑这条链的线程去还：这里如果也 stop 一次，两边的计数就错位了。
             ForkNotify.cancel(act);
             lastError = "";
             // 已经比完的那几条照实用上，剩下的保持上一次的结论——总比整轮丢掉强。
@@ -1514,6 +1552,49 @@ final class ForkPane {
             setHint("这轮对比超时，已收尾；点刷新重跑没比完的那几条", Theme.danger);
             render();
         }, RUN_BUDGET_MS);
+    }
+
+    // ------------------------------------------------------------ 前台回来后的自愈
+
+    /**
+     * 切回前台时由 {@code MainActivity.onResume()} 调：后台被打断的那一轮要自己接上。
+     *
+     * <p>以前这里只有「点刷新重来」一条路：切到后台时系统一旦把进程冻住（前台服务没占住、
+     * 或服务被系统收掉），Fork 这一轮的 socket 停摆、界面也收不到回调，看起来就是「排着队
+     * 一直不动」；而「软件更新」那页每次请求各自推进，停一下也能续。现在回前台先看两件事：
+     * 还在跑但很久没进展，就作废重跑；有个「想跑但当时跑不了」的请求，就补上。
+     */
+    void onForeground() {
+        long now = System.currentTimeMillis();
+        if (busy) {
+            if (now - progressAt < STALL_MS) return;
+            abandonRun("上次对比在后台被打断，已自动重跑");
+            toast("上次对比在后台被打断，已自动重跑");
+            if (!token().isEmpty()) refreshAll();
+            return;
+        }
+        if (pendingKick && !token().isEmpty()) {
+            pendingKick = false;
+            refreshAll();
+        }
+    }
+
+    /**
+     * 作废当前这一轮，但不碰前台服务：那一份由跑这条链的线程在 finally 里还。
+     * 代号一加，旧线程回来时写不进界面，也不会盖掉新一轮的状态。
+     */
+    private void abandonRun(String reason) {
+        Crash.note(act, "fork run abandoned: " + reason);
+        runGen++;
+        busy = false;
+        busySince = 0;
+        progressAt = 0;
+        cancelRequested = false;
+        runPartial = null;
+        lastError = "";
+        actionMsg = reason;
+        ForkNotify.cancel(act);
+        render();
     }
 
     private void finishNotify() {

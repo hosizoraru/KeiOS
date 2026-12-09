@@ -608,6 +608,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     @Override
     protected void onResume() {
         super.onResume();
+        // 回前台先让 Fork 页自己检查一次：后台被打断的那一轮要接上，
+        // 不能等用户手动点刷新才发现它还停在「排队」。
+        try {
+            if (forkPane != null) forkPane.onForeground();
+        } catch (Throwable error) {
+            Crash.note(this, "fork resume " + error);
+        }
         if (adapter != null) {
             InstalledApps.invalidate();
             adapter.invalidateInstalled();
