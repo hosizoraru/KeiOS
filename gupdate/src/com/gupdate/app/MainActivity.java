@@ -387,6 +387,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             view.setPadding(dp(12), 0, dp(12), nav + dp(8));
             return insets;
         });
+        // 胶囊是浮在内容上的：Fork 页那枚「一键更新」得抬到它上面，高度量出来再交给页面。
+        // 手势条 / 三键导航下底栏高度不一样，写死 dp 会在某些机器上把按钮压进胶囊右格。
+        bottomBar.addOnLayoutChangeListener((view, left, top, right, bottom,
+                                             oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (forkPane == null) return;
+            forkPane.setBottomInset(view.getVisibility() == View.VISIBLE ? view.getHeight() : 0);
+        });
 
         FrameLayout.LayoutParams baseParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);

@@ -216,7 +216,8 @@ final class ForkPane {
         FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
-        // 底栏改成了浮起来的胶囊，按钮只抬到胶囊上方一点就行，不再按旧通栏高度留空。
+        // 底栏是浮起来的胶囊，按钮要落在它上面；真实高度由 MainActivity 量完回填，
+        // 这里的 74dp 只是第一帧的估值（54dp 胶囊 + 8dp 内边距 + 一点气）。
         fabParams.setMargins(0, 0, dp(16), dp(74));
         outer.addView(fab, fabParams);
 
@@ -226,6 +227,33 @@ final class ForkPane {
 
     View view() {
         return outer;
+    }
+
+    /**
+     * 底栏胶囊量出高度后回填：一键更新按钮抬到胶囊上方，不压住三格与导航条。
+     *
+     * <p>以前写死 74dp，是按「54dp 胶囊 + 8dp 内边距 + 无导航条」估的；三格胶囊在带手势条 /
+     * 三键导航的机器上实际更高，按钮就压进了胶囊右格。改成量完再摆，两种导航都算得上。
+     */
+    void setBottomInset(int barHeightPx) {
+        if (fab == null || outer == null) return;
+        ViewGroup.LayoutParams raw = fab.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+        int margin = Math.max(0, barHeightPx) + dp(12);
+        if (params.bottomMargin != margin) {
+            params.bottomMargin = margin;
+            fab.setLayoutParams(params);
+        }
+        if (scrollView == null) return;
+        int button = fab.getHeight();
+        if (button <= 0) button = fab.getMeasuredHeight();
+        if (button <= 0) button = dp(40);
+        // 列表最后一张卡要能滚到按钮上方，不然按钮会盖住它。
+        int pad = margin + button + dp(14);
+        if (scrollView.getPaddingBottom() != pad) {
+            scrollView.setPadding(0, dp(8), 0, pad);
+        }
     }
 
     /**
