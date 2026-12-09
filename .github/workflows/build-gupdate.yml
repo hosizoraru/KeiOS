@@ -1,0 +1,63 @@
+name: build-gupdate
+
+# G-Update 的 APK 一直是在开发机上手工编的：build.sh 只依赖 aapt2 / javac / d8 / apksigner，
+# 装好 SDK 之后完全可以在 runner 上重跑一遍。这里只负责「能不能编出来」，产物放 artifact，
+# 不自动发 Release —— 发版仍然由人决定，避免一次失败的推送直接变成用户可见的版本。
+on:
+  push:
+    branches: [gupdate]
+    paths:
+      - 'gupdate/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gupdate
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # build.sh 认的是 $SDK/android-15（build-tools）与 $SDK/android-35（android.jar），
+      # 这里只是把标准 SDK 目录摆成它期望的样子，构建脚本本身不改。
+      - name: Point build.sh at the runner SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          ln -sfn "$SDK/build-tools/35.0.0" "$SDK/android-15"
+          mkdir -p "$SDK/android-35"
+          [ -f "$SDK/android-35/android.jar" ] || cp "$SDK/platforms/android-35/android.jar" "$SDK/android-35/android.jar"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        run: bash test/run.sh
+
+      - name: Build APK
+        env:
+          KS_B64: ${{ secrets.GUPDATE_KS_B64 }}
+          KS_PASS: ${{ secrets.GUPDATE_KS_PASS }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            printf '%s' "$KS_B64" | base64 -d > gupdate-release.jks
+            export GUPDATE_KS_PASS="$KS_PASS"
+          else
+            # 没有签名库就出未签名包：build.sh 会自己新建一个 keystore，
+            # 那个证书装不上用户手上的旧版本，不如直接说明白。
+            echo "::warning::没有 GUPDATE_KS_B64，本次只产出未签名 APK"
+            export GUPDATE_UNSIGNED=1
+          fi
+          bash build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g-update-apk
+          path: gupdate/G-Update-*.apk
+          if-no-files-found: error

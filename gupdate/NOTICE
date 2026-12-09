@@ -1,0 +1,11 @@
+G-Update
+Copyright 2026 shinnaluo
+
+This product includes software derived from KeiOS
+(https://github.com/hosizoraru/KeiOS), Copyright the KeiOS authors,
+licensed under the Apache License, Version 2.0.
+
+Modified from the original: the GitHub version-tracking module was rewritten
+as a standalone app. The UI, storage layer, network layer and notification
+pipeline are partially or wholly reimplemented; strings, colour tokens and
+some interaction rules follow the original.
