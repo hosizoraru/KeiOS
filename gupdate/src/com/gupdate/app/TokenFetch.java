@@ -374,9 +374,10 @@ final class TokenFetch {
         if (message == null || message.isEmpty()) message = failure.toString();
         if (failure instanceof java.net.UnknownHostException) return "网络不通，检查一下连接";
         if (failure instanceof java.net.SocketTimeoutException) return "下载超时，稍后再试";
-        if (message.contains("401")) return "Token 无效或已过期";
         if (message.contains("404")) return "找不到这个文件（私有仓库请确认 Token 有 repo 权限）";
-        if (message.contains("403")) return "被限流或没有权限";
+        if (message.contains("401") || message.contains("403") || message.contains("429")) {
+            return GhClient.describe(failure);
+        }
         return String.format(Locale.ROOT, "%s", message);
     }
 

@@ -1,26 +1,19 @@
 package com.gupdate.app;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-
-import org.json.JSONObject;
 
 /**
- * GitHub REST 的最小客户端：带号、带版本头、限流额度回填。
+ * GitHub REST 的薄壳，专给 Fork 页用：把 token、额度回填和「HTTP 码 + 正文」这层包一下。
  *
- * <p>原本这一坨长在 {@code ForkPane} 里，和列表渲染、卡片布局混在一起。它其实不认识界面，
- * 只认识 HTTP，所以单独拿出来——以后想在别的页面调 GitHub 也不必再复制一份。
- *
- * <p>读完 body **不 disconnect**：连接还给 keep-alive 池，对比九个仓库不用握九次手。
+ * <p>真正的 HTTP 早已收进 {@link GhClient}——以前这里和 {@code UpdateChecker} 各有一份，
+ * 超时、限流判定、额度计数都不一样，一次一键检测两页各说各话。这里只剩协议约定：
+ * Fork 侧读得快一点（连接 8 秒），写操作（快进、派发）给长一点的读超时。
  */
 final class ForkApi {
 
-    static final String BASE = "https://api.github.com";
+    static final String BASE = GhClient.BASE;
 
-    /** 每次响应都把 X-RateLimit-Remaining 报回去，界面拿它显示"剩余额度"。 */
+    /** 每次响应都把 X-RateLimit-Remaining 报回去，界面拿它显示「剩余额度」。 */
     interface Rate {
         void onRemaining(int left);
     }
@@ -30,116 +23,38 @@ final class ForkApi {
 
     /** GET 一个路径。capBytes > 0 时最多读这么多字节，用来给大响应封顶。 */
     static String raw(String token, String path, int capBytes, Rate sink) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(BASE + path).openConnection();
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(20000);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
-        connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("User-Agent", "G-Update-Android");
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        int code = connection.getResponseCode();
-        reportRate(connection, sink);
-        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : read(in, capBytes);
-        if (code != 200) throw new Exception("HTTP " + code + " " + clip(message(body), 90));
-        return body;
+        GhClient.Reply reply = GhClient.get(path, token, "", "application/vnd.github+json", 8000, 20000);
+        if (sink != null && reply.remaining >= 0) sink.onRemaining(reply.remaining);
+        return capBytes > 0 ? clip(reply.body, capBytes) : reply.body;
     }
 
     /** POST 一个路径，返回 body。200/201/202/204 都算成功（dispatch 会回 204）。 */
     static String call(String token, String method, String path, String payload, Rate sink)
             throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(BASE + path).openConnection();
-        connection.setRequestMethod(method);
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(25000);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
-        connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("Content-Type", "application/json");
-        connection.setRequestProperty("User-Agent", "G-Update-Android");
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        connection.setDoOutput(true);
-        byte[] data = payload == null ? new byte[0] : payload.getBytes("UTF-8");
-        connection.setFixedLengthStreamingMode(data.length);
-        OutputStream out = connection.getOutputStream();
-        out.write(data);
-        out.close();
-        int code = connection.getResponseCode();
-        reportRate(connection, sink);
-        InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = in == null ? "" : read(in, 0);
-        if (code != 200 && code != 201 && code != 202 && code != 204) {
-            throw new Exception("HTTP " + code + " " + clip(message(body), 110)
-                    + (code == 403 ? "（scope 要 repo + workflow）" : ""));
-        }
-        return body;
+        GhClient.Reply reply = GhClient.send(method, path, token, payload);
+        if (sink != null && reply.remaining >= 0) sink.onRemaining(reply.remaining);
+        return reply.body;
     }
 
     /** token 上带了哪些 scope，读 /user 的响应头即可，不额外花额度。 */
     static String scopes(String token) {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL(BASE + "/user").openConnection();
-            connection.setConnectTimeout(8000);
-            connection.setReadTimeout(15000);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("User-Agent", "G-Update-Android");
-            int code = connection.getResponseCode();
-            String value = connection.getHeaderField("X-OAuth-Scopes");
-            if (code != 200 || value == null) return "";
-            return value.trim();
-        } catch (Throwable ignored) {
-            return "";
-        } finally {
-            try {
-                if (connection != null) connection.disconnect();
-            } catch (Throwable ignored) {
-            }
-        }
+        return GhClient.scopes(token);
     }
 
-    private static void reportRate(HttpURLConnection connection, Rate sink) {
-        if (sink == null) return;
-        String remain = connection.getHeaderField("X-RateLimit-Remaining");
-        if (remain == null) return;
-        try {
-            sink.onRemaining(Integer.parseInt(remain.trim()));
-        } catch (Throwable ignored) {
-        }
+    /** 错误翻成人话，口径和软件更新那边一致。 */
+    static String describe(Throwable error) {
+        return GhClient.describe(error);
     }
 
-    /** GitHub 的错误正文是 {"message": "..."}，抠不出就退回原文前 80 字。 */
     static String message(String body) {
-        try {
-            return new JSONObject(body).optString("message", clip(body, 80));
-        } catch (Throwable error) {
-            return clip(body, 80);
-        }
+        return GhClient.message(body);
     }
 
     static String clip(String text, int max) {
-        if (text == null) return "";
-        String flat = text.replace('\n', ' ').trim();
-        return flat.length() <= max ? flat : flat.substring(0, max) + "…";
+        return GhClient.clip(text, max);
     }
 
     static String read(InputStream in, int cap) throws Exception {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[16384];
-        int total = 0;
-        try {
-            int got;
-            while ((got = in.read(chunk)) > 0) {
-                if (cap > 0 && total + got > cap) {
-                    buffer.write(chunk, 0, Math.max(0, cap - total));
-                    break;
-                }
-                buffer.write(chunk, 0, got);
-                total += got;
-            }
-        } finally {
-            in.close();
-        }
-        return buffer.toString("UTF-8");
+        return GhClient.read(in, cap);
     }
 }

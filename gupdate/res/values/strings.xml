@@ -203,6 +203,8 @@
     <string name="mode_dark">深色</string>
     <string name="mode_hint">立即生效，界面会重建一次；跟随系统时随系统深色开关切换</string>
 
+    <string name="menu_overview">本次检测结果</string>
+    <string name="menu_self_update">检查新版本</string>
     <string name="menu_permissions">权限体检</string>
     <string name="perm_title">权限体检</string>
     <string name="perm_hint">检测、提醒、安装真正依赖这几项授权，缺一项就会在某一步“没反应”。改完返回本页会自动重新检测。</string>

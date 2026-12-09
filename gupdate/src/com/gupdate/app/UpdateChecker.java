@@ -62,11 +62,7 @@ final class UpdateChecker {
     /** How long to stop trying releases.atom after github.com refused to answer at all. */
     private static final long ATOM_BLOCK_MS = 10L * 60L * 1000L;
 
-    /** Last values GitHub reported; -1 means "no response seen yet". */
-    private static volatile int rateRemaining = -1;
-    private static volatile long rateResetAt = 0L;
-    /** While this is in the future there is no point asking the API again in this session. */
-    private static volatile long exhaustedUntil = 0L;
+    /** 额度与「已用尽」的窗口统一放在 {@link GhClient} 里，两页共用一份。 */
     /** While this is in the future releases.atom is treated as unreachable for this session. */
     private static volatile long atomBlockedUntil = 0L;
 
@@ -75,17 +71,11 @@ final class UpdateChecker {
 
     /** A new token means a new quota, so the session-level "exhausted" flag must go. */
     static void resetBudget() {
-        exhaustedUntil = 0L;
-        rateRemaining = -1;
-        rateResetAt = 0L;
+        GhClient.resetBudget();
     }
 
     static String rateSummary() {
-        if (rateRemaining < 0) return "额度未知";
-        if (rateRemaining > 0) return "剩余 " + rateRemaining + " 次";
-        long minutes = rateResetAt <= 0 ? 0
-                : Math.max(1, (rateResetAt - System.currentTimeMillis()) / 60000L);
-        return minutes > 0 ? "已用尽 · " + minutes + " 分钟后恢复" : "已用尽";
+        return GhClient.summary();
     }
 
     /** Result of a one-off "does this repo exist" lookup, used right after a link is added. */
@@ -112,7 +102,7 @@ final class UpdateChecker {
             if (response.code == 401) return new Probe(false, "token 无效");
             if (response.code == 410) return new Probe(false, "仓库已被禁用");
             return new Probe(true, ""); // anything else: let the real check decide
-        } catch (RateLimitedException limited) {
+        } catch (GhClient.LimitedException limited) {
             return new Probe(true, limited.getMessage());
         } catch (Exception error) {
             return new Probe(true, "");
@@ -153,7 +143,7 @@ final class UpdateChecker {
                     try {
                         checkItem(context, item, token, prefs);
                         ok.incrementAndGet();
-                    } catch (RateLimitedException limited) {
+                    } catch (GhClient.LimitedException limited) {
                         rateLimited.incrementAndGet();
                         item.error = limited.getMessage() == null
                                 ? "GitHub 限流" : limited.getMessage();
@@ -227,7 +217,7 @@ final class UpdateChecker {
         if (hasToken) {
             try {
                 checkRelease(context, item, token, settings);
-            } catch (RateLimitedException limited) {
+            } catch (GhClient.LimitedException limited) {
                 fallBackToAtom(context, item, null, limited.getMessage());
             }
         } else {
@@ -238,7 +228,7 @@ final class UpdateChecker {
             // Without a token the hourly quota is 60; one extra request per entry would eat it.
             try {
                 checkActions(item, token);
-            } catch (RateLimitedException ignored) {
+            } catch (GhClient.LimitedException ignored) {
                 // the release itself is already known; Actions detail is optional
             } catch (Exception ignored) {
                 // a broken Actions response must not turn a good release check into a failure
@@ -259,14 +249,14 @@ final class UpdateChecker {
                 return;
             }
         }
-        if (System.currentTimeMillis() < exhaustedUntil) {
+        if (GhClient.exhausted()) {
             // 额度刚刚用尽，别再发三十条注定 403 的请求。
             fallBackToAtom(context, item, atom, null);
             return;
         }
         try {
             checkRelease(context, item, token, settings);
-        } catch (RateLimitedException limited) {
+        } catch (GhClient.LimitedException limited) {
             fallBackToAtom(context, item, atom, limited.getMessage());
         }
     }
@@ -445,94 +435,15 @@ final class UpdateChecker {
         }
     }
 
-    private static final class RateLimitedException extends IOException {
-        RateLimitedException(String message) {
-            super(message);
-        }
-    }
-
     private static Response get(String url, String token, String etag) throws IOException {
         return get(url, token, etag, "application/vnd.github+json");
     }
 
+    /** 薄壳：真正的 HTTP、304、限流判定都在 {@link GhClient}。 */
     private static Response get(String url, String token, String etag, String accept)
             throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        // 读完就结束，不 disconnect()：主动断开会把连接从 keep-alive 池里扔掉，
-        // 下一条仓库又要重新握手。三十条条目等于三十次 TLS 握手，这才是检测慢的主因。
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(20000);
-        connection.setRequestMethod("GET");
-        connection.setRequestProperty("Accept", accept == null || accept.isEmpty()
-                ? "application/vnd.github+json" : accept);
-        if (accept == null || accept.isEmpty() || !accept.contains("atom")) {
-            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        }
-        connection.setRequestProperty("User-Agent", "G-Update/1.0 (Android)");
-        if (etag != null && !etag.isEmpty()) {
-            connection.setRequestProperty("If-None-Match", etag);
-        }
-        if (token != null && !token.isEmpty()) {
-            connection.setRequestProperty("Authorization", "Bearer " + token);
-        }
-        int code = connection.getResponseCode();
-        int remaining = intOf(connection.getHeaderField("X-RateLimit-Remaining"));
-        long resetAt = longOf(connection.getHeaderField("X-RateLimit-Reset"));
-        if (remaining >= 0) {
-            rateRemaining = remaining;
-            if (resetAt > 0) rateResetAt = resetAt * 1000L;
-        }
-        String newEtag = connection.getHeaderField("ETag");
-        if (code == 304) {
-            return new Response(304, "", remaining, rateResetAt, newEtag);
-        }
-        boolean exhausted = code == 403 || code == 429;
-        InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String body = stream == null ? "" : readAll(stream);
-        if (exhausted && (remaining == 0 || body.contains("rate limit"))) {
-            exhaustedUntil = rateResetAt > System.currentTimeMillis()
-                    ? rateResetAt
-                    : System.currentTimeMillis() + 15L * 60L * 1000L;
-            long minutes = rateResetAt <= 0 ? 0
-                    : Math.max(1, (rateResetAt - System.currentTimeMillis()) / 60000L);
-            throw new RateLimitedException(minutes > 0
-                    ? "GitHub 限流 · " + minutes + " 分钟后恢复"
-                    : "GitHub 限流");
-        }
-        if (code == 401) {
-            throw new IOException("token 无效");
-        }
-        return new Response(code, body, remaining, rateResetAt, newEtag);
-    }
-
-    private static int intOf(String value) {
-        try {
-            return value == null ? -1 : Integer.parseInt(value.trim());
-        } catch (NumberFormatException ignored) {
-            return -1;
-        }
-    }
-
-    private static long longOf(String value) {
-        try {
-            return value == null ? 0L : Long.parseLong(value.trim());
-        } catch (NumberFormatException ignored) {
-            return 0L;
-        }
-    }
-
-    private static String readAll(InputStream stream) throws IOException {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[8192];
-        int read;
-        try {
-            while ((read = stream.read(chunk)) > 0) {
-                buffer.write(chunk, 0, read);
-            }
-        } finally {
-            stream.close();
-        }
-        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        GhClient.Reply reply = GhClient.get(url, token, etag, accept);
+        return new Response(reply.code, reply.body, reply.remaining, reply.resetAt, reply.etag);
     }
 
     private static List<TrackedItem.Asset> readAssets(JSONArray array, boolean aggressive) {

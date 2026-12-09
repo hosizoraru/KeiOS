@@ -442,7 +442,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
             TextView text = new TextView(this);
             text.setText(labels[i]);
-            text.setTextSize(10.5f);
+            text.setTextSize(Theme.size(10.5f));
             text.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -566,8 +566,8 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             error.printStackTrace(new PrintWriter(buffer));
             TextView view = new TextView(this);
             view.setText(buffer.toString());
-            view.setTextSize(12f);
-            view.setTextColor(0xFFFF8A80);
+            view.setTextSize(Theme.size(12f));
+            view.setTextColor(Theme.dangerSoft);
             view.setBackgroundColor(0xFF0B0B0C);
             view.setPadding(dp(16), dp(24), dp(16), dp(24));
             view.setTextIsSelectable(true);
@@ -1619,14 +1619,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView title = new TextView(this);
         title.setText(R.string.notify_capability);
         title.setTextColor(Theme.accent);
-        title.setTextSize(13f);
+        title.setTextSize(Theme.size(13f));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         card.addView(title);
 
         TextView capability = new TextView(this);
         capability.setText(GUpdateNotify.capabilitySummary(this));
         capability.setTextColor(Theme.textSecondary);
-        capability.setTextSize(11.5f);
+        capability.setTextSize(Theme.size(11.5f));
         capability.setLineSpacing(dp(2), 1f);
         capability.setPadding(0, dp(5), 0, 0);
         card.addView(capability);
@@ -1636,7 +1636,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                 ? R.string.notify_hint_ok
                 : R.string.notify_hint_fallback);
         hint.setTextColor(GUpdateNotify.canUseSuperIsland(this) ? Theme.good : Theme.lime);
-        hint.setTextSize(11f);
+        hint.setTextSize(Theme.size(11f));
         hint.setPadding(0, dp(5), 0, 0);
         card.addView(hint);
         body.addView(card);
@@ -1819,7 +1819,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         note.setText("外部下载模式：一次只能交给浏览器一个链接。点一行跳一次下载，"
                 + "装完回来看下一个。");
         note.setTextColor(Theme.textSecondary);
-        note.setTextSize(11.5f);
+        note.setTextSize(Theme.size(11.5f));
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(dp(10), 0, dp(10), dp(6));
         body.addView(note);
@@ -2069,7 +2069,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             cell.setLayoutParams(lp);
             cell.setGravity(Gravity.CENTER);
             cell.setText(labels[i]);
-            cell.setTextSize(12f);
+            cell.setTextSize(Theme.size(12f));
             cell.setMinHeight(dp(28));
             cell.setPadding(0, dp(5), 0, dp(5));
             cell.setOnClickListener(v -> setFilter(mode, true));
@@ -2219,12 +2219,81 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             dismissSheet();
             showDebug();
         });
+        // 一次「一键检测」到底得出什么：以前只能翻两页各自看，这里把两边合到一处。
+        addSheetRow(body, R.drawable.ic_ring, R.string.menu_overview, overviewSummary(), v -> {
+            dismissSheet();
+            showOverview();
+        });
+        // 追别人追得挺勤，自己也得能查一次：读自己仓库的 releases/latest 和当前版本比。
+        addSheetRow(body, R.drawable.ic_download, R.string.menu_self_update,
+                "当前 " + SelfUpdate.versionName(this), v -> {
+                    dismissSheet();
+                    checkSelfUpdate();
+                });
         // 权限：装好就不再动的那种，放最后。
         addSheetRow(body, R.drawable.ic_check, R.string.menu_permissions, Perm.summary(this), v -> {
             dismissSheet();
             startActivity(new Intent(this, PermissionsActivity.class));
         });
         return body;
+    }
+
+    /** 两页的检测结论合成一句，设置页那行副标题用。 */
+    private String overviewSummary() {
+        int updates = 0;
+        for (TrackedItem item : allItems) {
+            if (!item.supported() || item.latestTag.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updates++;
+        }
+        int[] fork = forkPane == null ? new int[]{0, 0, 0} : forkPane.snapshot();
+        long at = TrackStore.lastCheckedAt(this);
+        if (updates == 0 && fork[2] == 0 && failedCount == 0) return "还没有跑过检测";
+        return "软件 " + updates + " 个可升级 · Fork " + fork[0] + " 个可快进"
+                + (at > 0 ? " · " + Format.relative(at) : "");
+    }
+
+    private void showOverview() {
+        StringBuilder sb = new StringBuilder();
+        int updates = 0;
+        int latest = 0;
+        for (TrackedItem item : allItems) {
+            if (!item.supported() || item.latestTag.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updates++;
+            else latest++;
+        }
+        int[] fork = forkPane == null ? new int[]{0, 0, 0} : forkPane.snapshot();
+        sb.append("软件更新：").append(allItems.size()).append(" 个跟踪项，")
+                .append(updates).append(" 个可升级，").append(latest).append(" 个已最新")
+                .append(failedCount > 0 ? "，" + failedCount + " 个失败" : "")
+                .append('\n');
+        sb.append("Fork 跟进：比过 ").append(fork[2]).append(" 个，")
+                .append(fork[0]).append(" 个可快进")
+                .append(fork[1] > 0 ? "，" + fork[1] + " 个失败" : "").append('\n');
+        sb.append("\n点开对应的一页能看具体是哪几条。");
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView view = new TextView(this);
+        view.setText(sb.toString().trim());
+        view.setTextColor(Theme.textPrimary);
+        view.setTextSize(13.5f);
+        view.setLineSpacing(dp(4), 1f);
+        int pad = dp(14);
+        view.setPadding(pad, pad, pad, pad);
+        body.addView(view);
+        showSheet(R.string.menu_overview, body, false, null);
+    }
+
+    /** 自己的新版本：一次请求，结果用 toast 说清，不额外发通知。 */
+    private void checkSelfUpdate() {
+        final String token = TrackStore.token(this);
+        new Thread(() -> {
+            final String message = SelfUpdate.check(this, token);
+            runOnUiThread(() -> toast(message));
+        }).start();
     }
 
     private interface IntSink {
@@ -2240,7 +2309,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             TextView note = new TextView(this);
             note.setText(hint);
             note.setTextColor(Theme.textSecondary);
-            note.setTextSize(11.5f);
+            note.setTextSize(Theme.size(11.5f));
             note.setPadding(dp(10), 0, dp(10), dp(6));
             body.addView(note);
         }
@@ -2261,13 +2330,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         row.setPadding(dp(18), dp(13), dp(16), dp(13));
         TextView text = new TextView(this);
         text.setText(label);
-        text.setTextSize(15f);
+        text.setTextSize(Theme.size(15f));
         text.setTextColor(checked ? Theme.good : Theme.textPrimary);
         row.addView(text, weightParams());
         TextView mark = new TextView(this);
         mark.setText(checked ? "\u2713" : "");
         mark.setTextColor(Theme.good);
-        mark.setTextSize(15f);
+        mark.setTextSize(Theme.size(15f));
         row.addView(mark);
         GradientDrawable rowShape = new GradientDrawable();
         rowShape.setColor(0x00000000);
@@ -2318,7 +2387,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextSize(12f);
+        view.setTextSize(Theme.size(12f));
         view.setTextColor(Theme.textPrimary);
         view.setTypeface(android.graphics.Typeface.MONOSPACE);
         view.setTextIsSelectable(true);
@@ -2488,13 +2557,13 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView title = new TextView(this);
         title.setText(R.string.current_settings);
         title.setTextColor(Theme.accent);
-        title.setTextSize(16f);
+        title.setTextSize(Theme.size(16f));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         titleRow.addView(title, weightParams());
         TextView synced = new TextView(this);
         synced.setText(R.string.settings_synced);
         synced.setTextColor(Theme.good);
-        synced.setTextSize(11f);
+        synced.setTextSize(Theme.size(11f));
         synced.setBackgroundResource(R.drawable.bg_chip);
         synced.setPadding(dp(9), dp(3), dp(9), dp(3));
         titleRow.addView(synced);
@@ -2524,12 +2593,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView label = new TextView(this);
         label.setText(labelRes);
         label.setTextColor(Theme.textSecondary);
-        label.setTextSize(11f);
+        label.setTextSize(Theme.size(11f));
         cell.addView(label);
         TextView valueView = new TextView(this);
         valueView.setText(value);
         valueView.setTextColor(Theme.textPrimary);
-        valueView.setTextSize(13f);
+        valueView.setTextSize(Theme.size(13f));
         valueView.setTypeface(null, android.graphics.Typeface.BOLD);
         cell.addView(valueView);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
@@ -2554,7 +2623,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView explain = new TextView(this);
         explain.setText(R.string.fetch_explain);
         explain.setTextColor(Theme.textSecondary);
-        explain.setTextSize(12f);
+        explain.setTextSize(Theme.size(12f));
         explain.setLineSpacing(dp(3), 1f);
         explain.setBackgroundResource(R.drawable.bg_box);
         explain.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -2566,7 +2635,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView tokenLabel = new TextView(this);
         tokenLabel.setText(R.string.token_title);
         tokenLabel.setTextColor(Theme.textSecondary);
-        tokenLabel.setTextSize(12f);
+        tokenLabel.setTextSize(Theme.size(12f));
         tokenLabel.setPadding(0, dp(12), 0, dp(6));
         body.addView(tokenLabel);
 
@@ -2574,7 +2643,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         tokenInput.setHint(R.string.token_hint);
         tokenInput.setText(TrackStore.token(this));
         tokenInput.setTextColor(Theme.textPrimary);
-        tokenInput.setTextSize(13f);
+        tokenInput.setTextSize(Theme.size(13f));
         tokenInput.setSingleLine(true);
         tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenInput.setBackgroundResource(R.drawable.bg_box);
@@ -2584,14 +2653,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView quota = new TextView(this);
         quota.setText("当前额度：" + UpdateChecker.rateSummary());
         quota.setTextColor(Theme.textFaint);
-        quota.setTextSize(11.5f);
+        quota.setTextSize(Theme.size(11.5f));
         quota.setPadding(dp(2), dp(8), 0, 0);
         body.addView(quota);
 
         TextView clear = new TextView(this);
         clear.setText("清除 Token");
         clear.setTextColor(Theme.danger);
-        clear.setTextSize(12.5f);
+        clear.setTextSize(Theme.size(12.5f));
         clear.setPadding(dp(2), dp(12), 0, dp(4));
         clear.setOnClickListener(v -> {
             tokenInput.setText("");
@@ -2805,7 +2874,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView message = new TextView(this);
         message.setText(text);
         message.setTextColor(Theme.textSecondary);
-        message.setTextSize(13);
+        message.setTextSize(Theme.size(13f));
         LinearLayout.LayoutParams messageParams =
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         bar.addView(message, messageParams);
@@ -2813,7 +2882,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView action = new TextView(this);
         action.setText(R.string.undo);
         action.setTextColor(Theme.accent);
-        action.setTextSize(13);
+        action.setTextSize(Theme.size(13f));
         action.setTypeface(action.getTypeface(), android.graphics.Typeface.BOLD);
         action.setPadding(dp(10), dp(6), dp(4), dp(6));
         action.setOnClickListener(v -> {
@@ -3002,12 +3071,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView title = new TextView(this);
         title.setText(titleRes);
         title.setTextColor(Theme.textPrimary);
-        title.setTextSize(15f);
+        title.setTextSize(Theme.size(15f));
         texts.addView(title);
         TextView desc = new TextView(this);
         desc.setText(descText);
         desc.setTextColor(Theme.textSecondary);
-        desc.setTextSize(11.5f);
+        desc.setTextSize(Theme.size(11.5f));
         desc.setLineSpacing(dp(2), 1f);
         desc.setPadding(0, dp(3), 0, 0);
         texts.addView(desc);
@@ -3038,7 +3107,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         TextView label = new TextView(this);
         label.setText(textRes);
         label.setTextColor(Theme.textPrimary);
-        label.setTextSize(16f);
+        label.setTextSize(Theme.size(16f));
         label.setTypeface(null, android.graphics.Typeface.BOLD);
         label.setPadding(dp(2), dp(12), 0, dp(4));
         return label;
@@ -3143,7 +3212,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         TextView label = new TextView(this);
         label.setText(title);
-        label.setTextSize(14f);
+        label.setTextSize(Theme.size(14f));
         label.setTextColor(Theme.textPrimary);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);

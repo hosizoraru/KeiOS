@@ -27,7 +27,11 @@ import java.lang.reflect.Method;
  */
 final class ForkNotify {
 
-    static final String CHANNEL_ID = "fork_progress_v1";
+    /**
+     * 和「软件更新」共用一条「检测进度」渠道：用户在系统设置里只需要关一个开关，
+     * 两页也就不会再出现「一个响一个不响」。旧渠道留着，用户已有的静音设置不丢。
+     */
+    static final String CHANNEL_ID = GUpdateNotify.CHANNEL_ID;
     static final int NOTIFICATION_ID = 42010;
     static final String ACTION_ACK = "com.gupdate.app.FORK_ACK";
 
@@ -216,13 +220,8 @@ final class ForkNotify {
     }
 
     private static void ensureChannel(Context context, NotificationManager manager) {
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Fork 跟进进度", NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription("检测 fork 是否有上游提交时显示，结束后自动收起");
-        channel.setShowBadge(false);
-        channel.enableVibration(false);
-        manager.createNotificationChannel(channel);
+        // 渠道与「软件更新」同一条，建法也交给它，名字/描述不会分成两套。
+        GUpdateNotify.ensureChannel(context);
     }
 
     private static String title(State s) {
@@ -258,6 +257,9 @@ final class ForkNotify {
     private static void post(Context context, State state, String detail) {
         try {
             if (!permitted(context)) return;
+            // 一次「一键检测」最多一条进度：软件更新已经在进度条上跑，Fork 这一页只更新岛/页面，
+            // 不再往通知栏叠第二条。收尾的结果通知照发。
+            if (state.running && GUpdateNotify.running) return;
             NotificationManager manager =
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
@@ -302,7 +304,7 @@ final class ForkNotify {
                 .setStyle(new Notification.BigTextStyle().bigText(content))
                 .setShowWhen(true);
         builder.setColorized(true);
-        builder.setColor(0xFF3B82F6);
+        builder.setColor(Theme.accent);
         return builder;
     }
 

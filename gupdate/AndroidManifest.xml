@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="com.gupdate.app"
-    android:versionCode="92"
-    android:versionName="1.13.50">
+    android:versionCode="93"
+    android:versionName="1.13.51">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

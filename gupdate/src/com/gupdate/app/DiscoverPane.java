@@ -69,7 +69,7 @@ final class DiscoverPane {
 
         input = new EditText(activity);
         input.setSingleLine(true);
-        input.setTextSize(13f);
+        input.setTextSize(Theme.size(13f));
         input.setTextColor(Theme.textPrimary);
         input.setHintTextColor(Theme.textFaint);
         input.setHint("搜名字、描述或关键词，例如 notes、compose");
@@ -88,7 +88,7 @@ final class DiscoverPane {
         for (String word : quick) {
             TextView chip = new TextView(activity);
             chip.setText(word);
-            chip.setTextSize(11f);
+            chip.setTextSize(Theme.size(11f));
             chip.setTextColor(Theme.textSecondary);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(10), dp(5), dp(10), dp(5));
@@ -239,26 +239,9 @@ final class DiscoverPane {
                     + URLEncoder.encode(query + " in:name,description", "UTF-8")
                     + "&per_page=20&page=" + pageNo;
         }
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("User-Agent", "G-Update-Android");
-            if (TokenFetch.usable(token)) {
-                connection.setRequestProperty("Authorization", "token " + token.trim());
-            }
-            int code = connection.getResponseCode();
-            InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            String body = in == null ? "" : ForkApi.read(in, 0);
-            if (code != 200) {
-                throw new Exception(code == 403
-                        ? "请求太频繁，等一分钟或去填 Token" : "HTTP " + code);
-            }
-            return new JSONObject(body).optJSONArray("items");
-        } finally {
-            connection.disconnect();
-        }
+        // 搜索也走同一个 GitHub 客户端：token、限流、错误文案与两页检测一致。
+        String body = GhClient.get(url, TokenFetch.usable(token) ? token.trim() : "", "").body;
+        return new JSONObject(body).optJSONArray("items");
     }
 
     private void render(JSONArray items, String query, boolean append, int pageNo) {
@@ -307,7 +290,7 @@ final class DiscoverPane {
         final TextView more = new TextView(act);
         more.setText("加载更多");
         more.setTextColor(Theme.accent);
-        more.setTextSize(12.5f);
+        more.setTextSize(Theme.size(12.5f));
         more.setGravity(Gravity.CENTER);
         more.setPadding(0, dp(10), 0, dp(14));
         GradientDrawable bg = new GradientDrawable();
@@ -386,7 +369,7 @@ final class DiscoverPane {
     private TextView line(String text, float size, int color, boolean bold) {
         TextView view = new TextView(act);
         view.setText(text);
-        view.setTextSize(size);
+        view.setTextSize(Theme.size(size));
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setLineSpacing(dp(2), 1f);

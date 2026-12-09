@@ -31,6 +31,10 @@ final class Theme {
     static int lime;
     static int danger;
     static int iconTint;
+    /** 语义色：警告（分叉 / 待核实）、模块（紫）、浅一档的危险色。浅深两套，不再散在调用点。 */
+    static int warn;
+    static int violet;
+    static int dangerSoft;
     /** Ripple tint: white haze on dark cards, ink haze on light ones. */
     static int ripple = 0x1FFFFFFF;
 
@@ -51,6 +55,10 @@ final class Theme {
         lime = attr(context, R.attr.kLime);
         danger = attr(context, R.attr.kDanger);
         iconTint = attr(context, R.attr.kIconTint);
+        boolean night = isNight(context);
+        warn = night ? 0xFFE0A85A : 0xFFB26A00;
+        violet = night ? 0xFFB39BFF : 0xFF7C4DFF;
+        dangerSoft = night ? 0xFFFF8A80 : 0xFFC0322B;
 
         Ui.BG = card;
         Ui.STROKE = stroke;
@@ -58,6 +66,30 @@ final class Theme {
         Ui.SUB = textSecondary;
         Ui.ACCENT = accent;
         Ui.GOOD = good;
+    }
+
+    // ------------------------------------------------------------ 字号刻度
+
+    /** 全 App 只有这几档字：说明 / 标签 / 正文 / 行标题 / 区块标题。 */
+    static final float CAPTION = 11.5f;
+    static final float LABEL = 12.5f;
+    static final float BODY = 13.5f;
+    static final float ROW = 14f;
+    static final float TITLE = 15f;
+    static final float HEAD = 17f;
+
+    /**
+     * 把随手写的字号吸附到刻度上：以前代码里有 10.5/11/11.5/12/12.5/13/13.5/14/14.5/15/16/17
+     * 十一种，同一种语义在三个页面里能差半号。18 以上是个别字形（勾、徽标、大数字），不参与。
+     */
+    static float size(float raw) {
+        if (raw < 12f) return CAPTION;
+        if (raw < 13f) return LABEL;
+        if (raw < 14f) return BODY;
+        if (raw < 14.5f) return ROW;
+        if (raw < 16f) return TITLE;
+        if (raw < 18f) return HEAD;
+        return raw;
     }
 
     static boolean isNight(Context context) {

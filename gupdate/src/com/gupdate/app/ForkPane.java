@@ -131,6 +131,8 @@ final class ForkPane {
     private volatile long progressAt;
     /** 想跑但当时跑不了（已经在跑 / 在后台）：留个记号，等能跑的时候补上。 */
     private boolean pendingKick;
+    /** 这一轮因为额度见底提前收手：收尾文案要说清是限流，不是"没更新"。 */
+    private volatile boolean rateLimitedRun;
     private boolean autoTried;
     private String busyRepo = "";
     private String actionMsg = "";
@@ -222,7 +224,7 @@ final class ForkPane {
         // 右下角独立的一键更新：和菜单里那条同一个动作，但不用翻菜单。
         fab = pill("一键更新", true, this::updateAll);
         fab.setContentDescription("一键快进所有落后的 fork");
-        fab.setTextSize(13f);
+        fab.setTextSize(Theme.size(13f));
         fab.setPadding(dp(18), dp(11), dp(18), dp(11));
         fab.setElevation(dp(6));
         FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(
@@ -476,7 +478,7 @@ final class ForkPane {
             final int index = i;
             TextView cell = new TextView(act);
             cell.setText(labels[i]);
-            cell.setTextSize(12f);
+            cell.setTextSize(Theme.size(12f));
             cell.setGravity(Gravity.CENTER);
             cell.setMinHeight(dp(28));
             cell.setPadding(0, dp(5), 0, dp(5));
@@ -524,6 +526,7 @@ final class ForkPane {
         styleHint();
         toolbar.removeAllViews();
         if (tab == TAB_REPOS) buildRepoBar();
+        else if (tab == TAB_UPDATE) buildUpdateBar();
         renderList();
     }
 
@@ -561,8 +564,8 @@ final class ForkPane {
 
     // ------------------------------------------------------------ 工具条
 
-    /** 「仓库」页：搜索框 + 已选摘要 + 全选/全不选，样式照「软件更新」那条搜索栏。 */
-    private void buildRepoBar() {
+    /** 搜索栏：两页共用一套尺寸与清空手势，只有 hint 不同。 */
+    private View searchBar(String hint) {
         LinearLayout bar = new LinearLayout(act);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -576,9 +579,9 @@ final class ForkPane {
         bar.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
 
         final EditText field = new EditText(act);
-        field.setHint("搜索 fork（owner/repo）");
+        field.setHint(hint);
         field.setSingleLine(true);
-        field.setTextSize(14f);
+        field.setTextSize(Theme.size(14f));
         field.setTextColor(Theme.textPrimary);
         field.setHintTextColor(Theme.textFaint);
         field.setBackground(null);
@@ -611,8 +614,21 @@ final class ForkPane {
         LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barParams.topMargin = dp(2);
-        toolbar.addView(bar, barParams);
+        bar.setLayoutParams(barParams);
+        return bar;
+    }
 
+    /**
+     * 「更新」页的搜索栏：fork 多起来之后（几十上百条），靠滚动找某一条太难。
+     * 只按名字过滤，不动统计胶囊那一层筛选，两者叠加。
+     */
+    private void buildUpdateBar() {
+        toolbar.addView(searchBar("搜索 fork 或上游仓库名"));
+    }
+
+    /** 「仓库」页：搜索框 + 已选摘要 + 全选/全不选，样式照「软件更新」那条搜索栏。 */
+    private void buildRepoBar() {
+        toolbar.addView(searchBar("搜索 fork（owner/repo）"));
         int total = forks == null ? 0 : forks.length();
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -729,9 +745,8 @@ final class ForkPane {
         List<JSONObject> all = sortedForks();
         for (JSONObject repo : all) {
             String full = repo.optString("full_name");
+            if (query.length() > 0 && !matchesQuery(repo)) continue;
             if (tab == TAB_REPOS) {
-                if (query.length() > 0 && full.toLowerCase(Locale.ROOT).indexOf(
-                        query.toLowerCase(Locale.ROOT)) < 0) continue;
                 out.add(repo);
                 continue;
             }
@@ -759,6 +774,79 @@ final class ForkPane {
             if (keep) out.add(repo);
         }
         return out;
+    }
+
+    /** 搜索命中：fork 自己的全名，或上游仓库名（很多人只记得上游）。 */
+    private boolean matchesQuery(JSONObject repo) {
+        String needle = query.toLowerCase(Locale.ROOT);
+        if (needle.length() == 0) return true;
+        String full = repo.optString("full_name", "").toLowerCase(Locale.ROOT);
+        if (full.contains(needle)) return true;
+        JSONObject parent = repo.optJSONObject("parent");
+        String upstream = parent == null ? "" : parent.optString("full_name", "")
+                .toLowerCase(Locale.ROOT);
+        return upstream.contains(needle);
+    }
+
+    /**
+     * 只重比这一条。
+     *
+     * <p>1.13.49 起，一轮里没比出来的条目会记成「对比超时」，以前只能整轮重跑——
+     * 二十来条白跑一遍，额度和时间都浪费。这里单独跑一个 compare，回来只改这一行，
+     * 进度与通知都按「一条」处理。
+     */
+    private void retryOne(final JSONObject repo) {
+        final String full = repo.optString("full_name");
+        if (token().isEmpty()) {
+            openToken();
+            return;
+        }
+        if (busy) {
+            toast("正在跑，等这次跑完");
+            return;
+        }
+        busy = true;
+        busySince = System.currentTimeMillis();
+        progressAt = busySince;
+        rateLimitedRun = false;
+        final int gen = runGen;
+        setHint("正在重比 " + shortName(full) + "…", Theme.textSecondary);
+        render();
+        CheckService.start(act, "Fork 跟进", 1);
+        new Thread(() -> {
+            String[] result;
+            try {
+                try {
+                    result = compare(repo);
+                } catch (Throwable error) {
+                    result = new String[]{"error", "0", "0", "", apiError(error)};
+                }
+                final String[] fresh = result;
+                ui(() -> {
+                    if (gen != runGen) {
+                        render();
+                        return;
+                    }
+                    busy = false;
+                    busySince = 0;
+                    results.put(full, fresh);
+                    boolean limited = "error".equals(fresh[0]) && GhClient.exhausted();
+                    if (!"error".equals(fresh[0])) {
+                        lastAt = System.currentTimeMillis();
+                        prefs.edit().putLong("lastAt", lastAt).apply();
+                    }
+                    saveResults();
+                    actionMsg = limited ? "GitHub 限流，额度恢复后重试"
+                            : "已重比 " + shortName(full);
+                    setHint(actionMsg, limited ? Theme.danger : Theme.textSecondary);
+                    render();
+                    finishNotify();
+                });
+            } finally {
+                // 这一条自己也占一份前台服务引用，只还自己这一份。
+                CheckService.stop(act);
+            }
+        }).start();
     }
 
     /**
@@ -845,7 +933,7 @@ final class ForkPane {
         statsParams.topMargin = dp(9);
         card.addView(stats, statsParams);
         stats.addView(statPill("可更新", ahead, Theme.accent, 1), weight());
-        stats.addView(statPill("待核实", pending, 0xFFB26A00, 2), weight());
+        stats.addView(statPill("待核实", pending, Theme.warn, 2), weight());
         stats.addView(statPill("失败", failed, Theme.danger, 3), weight());
         stats.addView(statPill("已最新", upto, Theme.good, 4), weight());
     }
@@ -897,7 +985,7 @@ final class ForkPane {
         card.addView(stats, statsParams);
         stats.addView(kindPill("APK", apk, Theme.accent, 0), weight());
         stats.addView(kindPill("HA", ha, Theme.good, 1), weight());
-        stats.addView(kindPill("模块", mod, 0xFF8B5CF6, 2), weight());
+        stats.addView(kindPill("模块", mod, Theme.violet, 2), weight());
         stats.addView(kindPill("其他", other, Theme.textSecondary, 3), weight());
     }
 
@@ -926,7 +1014,7 @@ final class ForkPane {
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView view = new TextView(act);
         view.setText(text, TextView.BufferType.SPANNABLE);
-        view.setTextSize(11f);
+        view.setTextSize(Theme.size(11f));
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
@@ -1012,7 +1100,7 @@ final class ForkPane {
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView view = new TextView(act);
         view.setText(text, TextView.BufferType.SPANNABLE);
-        view.setTextSize(11f);
+        view.setTextSize(Theme.size(11f));
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setPadding(dp(3), dp(7), dp(3), dp(7));
@@ -1030,6 +1118,22 @@ final class ForkPane {
             render();
         });
         return view;
+    }
+
+    /** 给「设置 · 本次结果」用：{可更新, 失败, 共比过}。整页没有数据时都返回 0。 */
+    int[] snapshot() {
+        int ahead = 0, failed = 0, total = 0;
+        for (Map.Entry<String, String[]> entry : results.entrySet()) {
+            String[] r = entry.getValue();
+            total++;
+            if (r == null || r.length == 0) {
+                failed++;
+                continue;
+            }
+            if ("ahead".equals(r[0])) ahead++;
+            else if ("error".equals(r[0])) failed++;
+        }
+        return new int[]{ahead, failed, total};
     }
 
     private LinearLayout.LayoutParams weight() {
@@ -1097,6 +1201,10 @@ final class ForkPane {
                 row.addView(go);
                 row.addView(gap());
             }
+            if (r != null && "error".equals(r[0])) {
+                row.addView(pill("重试", false, () -> retryOne(repo)));
+                row.addView(gap());
+            }
             row.addView(pill(busyRepo.equals(full) && busy ? "派发中…" : "打包", false,
                     () -> doBuild(repo, kind)));
             row.addView(gap());
@@ -1133,7 +1241,7 @@ final class ForkPane {
         TextView view = new TextView(act);
         String name = shortName(full);
         view.setText(name.length() > 0 ? name.substring(0, 1).toUpperCase(Locale.ROOT) : "?");
-        view.setTextSize(15f);
+        view.setTextSize(Theme.size(15f));
         view.setTypeface(Typeface.DEFAULT_BOLD);
         int color = kindColor(kind);
         view.setTextColor(color);
@@ -1146,7 +1254,7 @@ final class ForkPane {
     private TextView tagChip(String label, int color) {
         TextView view = new TextView(act);
         view.setText(label);
-        view.setTextSize(10.5f);
+        view.setTextSize(Theme.size(10.5f));
         view.setTextColor(color);
         view.setPadding(dp(8), dp(3), dp(8), dp(3));
         view.setBackground(round(withAlpha(color, 0x1A), 8, withAlpha(color, 0x44)));
@@ -1171,7 +1279,7 @@ final class ForkPane {
 
     private int statusColor(String status) {
         if ("ahead".equals(status)) return Theme.danger;
-        if ("diverged".equals(status) || "upstream_rewritten".equals(status)) return 0xFFB26A00;
+        if ("diverged".equals(status) || "upstream_rewritten".equals(status)) return Theme.warn;
         if ("behind".equals(status) || "identical".equals(status)) return Theme.good;
         return Theme.textSecondary;
     }
@@ -1348,6 +1456,7 @@ final class ForkPane {
         busySince = System.currentTimeMillis();
         progressAt = busySince;
         pendingKick = false;
+        rateLimitedRun = false;
         final int gen = ++runGen;
         setHint("正在读取账号…", Theme.textSecondary);
         render();
@@ -1405,8 +1514,18 @@ final class ForkPane {
                 for (JSONObject repo : todo) {
                     String full = repo.optString("full_name");
                     String branch = repo.optString("default_branch", "main");
-                    String kind = detectKind(full, branch);
-                    if (kind.length() > 0) kinds.put(full, kind);
+                    // 类型是几乎不变的东西（模块 / HA / APK）：缓存里有就不再花一次请求去探。
+                    // 二十来条 fork 每轮省下一半请求，额度和耗时都直接受益。
+                    String kind = kinds.get(full);
+                    if (kind == null || kind.isEmpty()) {
+                        // 额度已经见底就不要再探了，整轮收手，剩下的留到下次。
+                        if (GhClient.exhausted()) {
+                            rateLimitedRun = true;
+                            break;
+                        }
+                        kind = detectKind(full, branch);
+                        if (kind.length() > 0) kinds.put(full, kind);
+                    }
                     // 这一段是串行的、一条一次请求，二十来条能走半分钟：也算「有进展」，
                     // 不然切回前台会误判成被打断。
                     progressAt = System.currentTimeMillis();
@@ -1422,6 +1541,14 @@ final class ForkPane {
                         java.util.concurrent.Executors.newFixedThreadPool(4);
                 for (JSONObject repo : todo) {
                     final JSONObject target = repo;
+                    if (GhClient.exhausted()) {
+                        // 额度见底：不再逐条撞 403，剩下的统一记成「限流」。
+                        rateLimitedRun = true;
+                        fresh.put(target.optString("full_name"),
+                                new String[]{"error", "0", "0", "", "GitHub 限流，额度恢复后重试"});
+                        finished.incrementAndGet();
+                        continue;
+                    }
                     pool.execute(() -> {
                         // A newer run (or the page being torn down) makes this work pointless.
                         if (gen != runGen || cancelRequested || !busy) return;
@@ -1503,9 +1630,11 @@ final class ForkPane {
                     lastAt = System.currentTimeMillis();
                     prefs.edit().putLong("lastAt", lastAt).apply();
                     lastError = "";
-                    actionMsg = "更新于 "
-                            + new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date());
-                    setHint(actionMsg, Theme.textSecondary);
+                    actionMsg = rateLimitedRun
+                            ? "GitHub 限流，已比完的先留着，额度恢复后点刷新继续"
+                            : "更新于 " + new SimpleDateFormat("HH:mm", Locale.CHINA)
+                            .format(new Date());
+                    setHint(actionMsg, rateLimitedRun ? Theme.danger : Theme.textSecondary);
                     finishNotify();
                 }
                 runPartial = null;
@@ -1984,7 +2113,7 @@ final class ForkPane {
         final EditText field = new EditText(act);
         field.setText(hub);
         field.setSingleLine(true);
-        field.setTextSize(13f);
+        field.setTextSize(Theme.size(13f));
         field.setTextColor(Theme.textPrimary);
         field.setBackgroundResource(R.drawable.bg_box);
         field.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -2055,18 +2184,13 @@ final class ForkPane {
     }
 
     private String apiError(Throwable error) {
+        String base = GhClient.describe(error);
         String message = messageOf(error);
-        if (message.indexOf("401") >= 0) return "token 无效或已过期（401）";
-        if (message.indexOf("403") >= 0) {
-            String detail = message.substring(message.indexOf("403") + 3).trim();
-            String scope = scopes.length() > 0 ? "当前 scope：" + scopes : "fine-grained token 要 Contents: Read and write";
-            return "403 被拒" + (detail.length() > 0 ? "：" + ForkApi.clip(detail, 80) : "") + "（" + scope + "）";
+        // 403 在 Fork 页最常见的是 scope 不够，把当前 token 的 scope 一起摊出来，省一次排查。
+        if (message.indexOf("403") >= 0 && scopes.length() > 0) {
+            return base + " · 当前 scope：" + scopes;
         }
-        if (message.indexOf("422") >= 0) {
-            return "422 冲突：" + ForkApi.clip(message.substring(message.indexOf("422") + 3).trim(), 80);
-        }
-        if (message.indexOf("404") >= 0) return "404：仓库或分支不存在";
-        return message.length() > 0 ? message : error.getClass().getSimpleName();
+        return base;
     }
 
     /** 看仓库根目录判断类型：module.prop→面具模块，custom_components→HA，Gradle+app→APK，其余→其他。 */
@@ -2321,7 +2445,7 @@ final class ForkPane {
         if (value.equals("android") || value.equals("apk") || value.equals("app")) return Theme.accent;
         if (value.equals("ha") || value.equals("ha-integration") || value.equals("hacs")
                 || value.equals("integration")) return Theme.good;
-        if (value.equals("module") || value.equals("magisk") || value.equals("magisk-module")) return 0xFF8B5CF6;
+        if (value.equals("module") || value.equals("magisk") || value.equals("magisk-module")) return Theme.violet;
         return Theme.textSecondary;
     }
 
@@ -2340,7 +2464,7 @@ final class ForkPane {
     private TextView pill(String text, boolean primary, final Runnable click) {
         TextView view = new TextView(act);
         view.setText(text);
-        view.setTextSize(12.5f);
+        view.setTextSize(Theme.size(12.5f));
         view.setGravity(Gravity.CENTER);
         view.setTextColor(primary ? 0xFFFFFFFF : Theme.textPrimary);
         view.setBackground(round(primary ? Theme.accent : Theme.soft, 10,
@@ -2353,7 +2477,7 @@ final class ForkPane {
     private TextView chip(String text, boolean on, final Runnable click) {
         TextView view = new TextView(act);
         view.setText(text);
-        view.setTextSize(12f);
+        view.setTextSize(Theme.size(12f));
         view.setGravity(Gravity.CENTER);
         view.setTextColor(on ? Theme.textPrimary : Theme.textSecondary);
         view.setBackground(round(on ? Theme.card : Theme.soft, 10, on ? Theme.stroke : 0));
@@ -2365,7 +2489,7 @@ final class ForkPane {
     private TextView line(String text, float size, int color, boolean bold) {
         TextView view = new TextView(act);
         view.setText(text);
-        view.setTextSize(size);
+        view.setTextSize(Theme.size(size));
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setLineSpacing(dp(2), 1f);

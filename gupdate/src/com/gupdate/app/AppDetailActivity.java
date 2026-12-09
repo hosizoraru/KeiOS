@@ -281,26 +281,8 @@ public final class AppDetailActivity extends Activity {
     }
 
     private String raw(String path) throws Exception {
-        HttpURLConnection connection =
-                (HttpURLConnection) new URL("https://api.github.com" + path).openConnection();
-        try {
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("User-Agent", "G-Update-Android");
-            String token = TrackStore.token(this);
-            if (TokenFetch.usable(token)) {
-                connection.setRequestProperty("Authorization", "token " + token.trim());
-            }
-            int code = connection.getResponseCode();
-            InputStream in = code >= 400
-                    ? connection.getErrorStream() : connection.getInputStream();
-            String text = in == null ? "" : ForkApi.read(in, 0);
-            if (code != 200) throw new Exception("HTTP " + code);
-            return text;
-        } finally {
-            connection.disconnect();
-        }
+        String token = TrackStore.token(this);
+        return GhClient.get(path, TokenFetch.usable(token) ? token.trim() : "", "").body;
     }
 
     private JSONObject firstRelease() {
@@ -405,7 +387,7 @@ public final class AppDetailActivity extends Activity {
     private TextView pill(String text, boolean primary, final Runnable click) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextSize(12.5f);
+        view.setTextSize(Theme.size(12.5f));
         view.setGravity(Gravity.CENTER);
         view.setTextColor(primary ? 0xFFFFFFFF : Theme.textPrimary);
         GradientDrawable bg = new GradientDrawable();
@@ -421,7 +403,7 @@ public final class AppDetailActivity extends Activity {
     private TextView line(String text, float size, int color, boolean bold) {
         TextView view = new TextView(this);
         view.setText(text == null ? "" : text);
-        view.setTextSize(size);
+        view.setTextSize(Theme.size(size));
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setLineSpacing(dp(2), 1f);
