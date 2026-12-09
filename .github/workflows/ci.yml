@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: 结构规则
+        run: python3 tools/rules.py
+      - name: 单文件行数
+        run: python3 tools/size-check.py
+      - name: 纯逻辑测试
+        run: bash test/run.sh

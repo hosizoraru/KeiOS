@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -122,6 +124,14 @@ final class ForkPane {
     private String actionMsg = "";
     private String lastError = "";
 
+    /** 派发成功且找到本次运行页之后才有值：仓库全名 → 运行页。卡片上的「前往」只看这张表。 */
+    private final Map<String, String> buildLinks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** 多项目几乎同时派发时，把结果攒 1.2 秒合发一条岛，避免连出好几个超级岛。 */
+    private final Handler buildHandler = new Handler(Looper.getMainLooper());
+    private final List<String[]> pendingBuilds = new ArrayList<>();
+    private Runnable buildFlush;
+
     /** Set once the page is gone for good; every worker → UI hop checks it before touching views. */
     private volatile boolean destroyed;
     /** 用户按了「取消」：正在跑的对比在下一个仓库之前停下，结果按已完成的部分保留。 */
@@ -142,6 +152,7 @@ final class ForkPane {
         this.lastAt = prefs.getLong("lastAt", 0L);
         if (this.sortRepos > 1) this.sortRepos = 1;
         loadCache();
+        loadBuildLinks();
 
         outer = new FrameLayout(activity);
         root = new LinearLayout(activity);
@@ -260,6 +271,11 @@ final class ForkPane {
     void onDestroy() {
         destroyed = true;
         runGen++;
+        if (buildFlush != null) {
+            buildHandler.removeCallbacks(buildFlush);
+            buildFlush = null;
+        }
+        pendingBuilds.clear();
     }
 
     /**
@@ -377,7 +393,7 @@ final class ForkPane {
         row.addView(circleButton(R.drawable.ic_refresh, act.getString(R.string.refresh),
                 this::refreshAll));
         row.addView(circleButton(R.drawable.ic_more, act.getString(R.string.menu),
-                this::showMenu));
+                main::openSettings));
         return row;
     }
 
@@ -1035,6 +1051,11 @@ final class ForkPane {
             final String url = r != null && r.length > 3 && r[3].length() > 0
                     ? r[3] : "https://github.com/" + full;
             row.addView(pill("对比", false, () -> open(url)));
+            final String goUrl = buildLinks.get(full);
+            if (goUrl != null && goUrl.length() > 0) {
+                row.addView(gap());
+                row.addView(pill("前往", false, () -> open(goUrl)));
+            }
             card.addView(row);
         } else {
             card.setOnClickListener(v -> {
@@ -1280,6 +1301,8 @@ final class ForkPane {
         CheckService.start(act, "Fork 跟进", selected.size());
 
         new Thread(() -> {
+            Map<String, String[]> fresh =
+                    new java.util.concurrent.ConcurrentHashMap<>();
             String failure = null;
             try {
                 JSONObject me = new JSONObject(api("/user"));
@@ -1318,7 +1341,8 @@ final class ForkPane {
 
             if (failure == null && forks != null) {
                 List<JSONObject> todo = selectedForks();
-                results.clear();
+                // 检测期间先不清屏：列表继续画上一次的结论，等这一轮跑完再整体替换，
+                // 中途不会出现「所有仓库都变成未知」的空档。
                 ForkNotify.progress(act, 0, todo.size(), 0, null);
 
                 for (JSONObject repo : todo) {
@@ -1348,7 +1372,7 @@ final class ForkPane {
                         } catch (Throwable error) {
                             result = new String[]{"error", "0", "0", "", apiError(error)};
                         }
-                        results.put(full, result);
+                        fresh.put(full, result);
                         final int current = finished.incrementAndGet();
                         ui(() -> {
                             setHint("正在对比 " + current + "/" + total + "：" + full,
@@ -1377,7 +1401,9 @@ final class ForkPane {
                 CheckService.stop(act);
                 if (cancelled) {
                     // 取消也保留了已经比完的那部分：不更新时间戳，但状态不再是「刷新中」。
-                    actionMsg = act.getString(R.string.state_cancelled) + " · 已比 " + results.size()
+                    results.putAll(fresh);
+                    saveResults();
+                    actionMsg = act.getString(R.string.state_cancelled) + " · 已比 " + fresh.size()
                             + "/" + selected.size();
                     lastError = "";
                     ForkNotify.cancel(act);
@@ -1389,6 +1415,9 @@ final class ForkPane {
                     setHint(error, Theme.danger);
                 } else {
                     actionMsg = "";
+                    results.clear();
+                    results.putAll(fresh);
+                    saveResults();
                     lastAt = System.currentTimeMillis();
                     prefs.edit().putLong("lastAt", lastAt).apply();
                     lastError = "";
@@ -1471,6 +1500,7 @@ final class ForkPane {
                 message = type.length() > 0 ? "已更新（" + type + "）" : "已更新";
                 try {
                     results.put(full, compare(repo));
+                    saveResults();
                 } catch (Throwable ignored) {
                 }
             } catch (Throwable error) {
@@ -1544,6 +1574,7 @@ final class ForkPane {
                 pool.execute(() -> {
                     try {
                         results.put(target.optString("full_name"), compare(target));
+                        saveResults();
                     } catch (Throwable ignored) {
                     }
                 });
@@ -1601,14 +1632,17 @@ final class ForkPane {
                         body.toString());
                 message = "已派发" + (android ? " APK 构建" : " 打包发布")
                         + "，流水线跑完在对应 fork 的 Release 里";
+                // 找到运行页只记下来，派发后不再自动跳走：要不要去看，交给卡片上的「前往」。
                 final String runUrl = waitRun(workflow);
                 if (runUrl.length() > 0) {
-                    ui(() -> open(runUrl));
+                    buildLinks.put(full, runUrl);
+                    saveBuildLinks();
                 }
             } catch (Throwable error) {
                 message = "派发失败：" + apiError(error);
             }
             final String result = message;
+            final boolean ok = result.startsWith("已派发");
             ui(() -> {
                 busy = false;
                 busySince = 0;
@@ -1616,9 +1650,86 @@ final class ForkPane {
                 busyRepo = "";
                 actionMsg = full + " " + result;
                 render();
-                if (!ForkNotify.result(act, "打包派发", full + " " + result)) toast(result);
+                queueBuildResult(full, ok, result);
             });
         }).start();
+    }
+
+    /**
+     * 攒一小批再发：连着派发几个项目时，结果在 1.2 秒窗口里合并成同一条岛。
+     * 岛本身走 {@link ForkNotify} 的固定 id，合并后不会一条项目一个岛。
+     */
+    private void queueBuildResult(String full, boolean ok, String result) {
+        pendingBuilds.add(new String[]{full, ok ? "1" : "0", result});
+        if (buildFlush == null) {
+            buildFlush = this::flushBuilds;
+            buildHandler.postDelayed(buildFlush, 1200);
+        }
+    }
+
+    private void flushBuilds() {
+        buildFlush = null;
+        if (pendingBuilds.isEmpty()) return;
+        List<String[]> batch = new ArrayList<>(pendingBuilds);
+        pendingBuilds.clear();
+
+        int success = 0;
+        int failed = 0;
+        String firstError = "";
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < batch.size(); i++) {
+            String[] item = batch.get(i);
+            boolean good = "1".equals(item[1]);
+            if (good) {
+                success++;
+            } else {
+                failed++;
+                if (firstError.length() == 0) firstError = item[2];
+            }
+            if (i < 3) {
+                if (names.length() > 0) names.append('、');
+                names.append(shortName(item[0]));
+            }
+        }
+        String title;
+        String detail;
+        if (batch.size() == 1) {
+            title = failed > 0 ? "打包派发失败" : "打包已派发";
+            detail = failed > 0 ? firstError
+                    : shortName(batch.get(0)[0]) + " 已派发，跑完在对应 fork 的 Release 里";
+        } else {
+            title = batch.size() + " 个项目打包：" + success + " 成功"
+                    + (failed > 0 ? "，" + failed + " 失败" : "");
+            detail = names.toString() + (batch.size() > 3 ? " 等 " + batch.size() + " 个" : "");
+        }
+        if (!ForkNotify.result(act, title, detail)) toast(detail);
+    }
+
+    private void loadBuildLinks() {
+        String raw = prefs.getString("buildLinks", "");
+        if (raw.length() == 0) return;
+        try {
+            JSONObject saved = new JSONObject(raw);
+            JSONArray names = saved.names();
+            if (names == null) return;
+            for (int i = 0; i < names.length(); i++) {
+                String key = names.optString(i);
+                String value = saved.optString(key, "");
+                if (key.length() > 0 && value.length() > 0) buildLinks.put(key, value);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveBuildLinks() {
+        try {
+            JSONObject out = new JSONObject();
+            for (Map.Entry<String, String> entry : buildLinks.entrySet()) {
+                out.put(entry.getKey(), entry.getValue());
+            }
+            prefs.edit().putString("buildLinks", out.toString()).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 派发后找这次运行（最多等 90 秒），拿到就返回运行页地址。 */
@@ -1649,41 +1760,24 @@ final class ForkPane {
 
     // ------------------------------------------------------------ 菜单
 
-    private void showMenu() {
-        LinearLayout body = new LinearLayout(act);
-        body.setOrientation(LinearLayout.VERTICAL);
-        main.addSheetRowText(body, R.drawable.ic_refresh, "刷新已选仓库",
-                selected.size() + " 个仓库，逐个对比上游", v -> {
-                    main.closeSheet();
-                    refreshAll();
-                });
-        main.addSheetRowText(body, R.drawable.ic_download, "一键快进 " + aheadCount() + " 个",
-                "只处理落后且本地没改动的仓库", v -> {
-                    main.closeSheet();
-                    updateAll();
-                });
+    /**
+     * 设置页里「Fork 跟进」这一组。原来这页 ⋯ 菜单里的动作全摆进去，点之前先切回本页，
+     * 因为刷新、快进的进度和结果都长在这一页上，停在设置页看不见。
+     */
+    void buildSettingsRows(LinearLayout body) {
+        // 刷新和快进本来就在 Fork 页顶上，这里再放一遍等于让人点两次同一件事，
+        // 设置页只留「只能在设置里改」的东西：排序、Hub、体检。
         main.addSheetRowText(body, R.drawable.ic_filter, "排序",
                 (tab == TAB_TARGETS
                         ? new String[]{"按类型", "按名称", "按分支"}[sortTargets]
                         : "内置顺序 · 按" + (sortRepos == 1 ? "类型" : "名称"))
                         + (sortAsc ? " 正序" : " 倒序"), v -> {
-                    main.closeSheet();
+                    main.setPage(1);
                     showSortSheet(tab == TAB_TARGETS);
                 });
-        main.addSheetRowText(body, R.drawable.ic_star, "GitHub Token",
-                token().isEmpty() ? "未填写 · 与「软件更新」共用" : "已填写 · 与「软件更新」共用",
-                v -> openToken());
+        main.addSheetRowText(body, R.drawable.ic_swap, "Hub 仓库", hub, v -> editHub());
         main.addSheetRowText(body, R.drawable.ic_check, "权限体检",
-                "通知 / 超级岛 / token scope", v -> {
-                    main.closeSheet();
-                    showCheckup();
-                });
-        main.addSheetRowText(body, R.drawable.ic_swap, "Hub 仓库",
-                hub, v -> {
-                    main.closeSheet();
-                    editHub();
-                });
-        main.showSheetText("Fork 跟进", body, false, null);
+                "通知 / 超级岛 / token scope", v -> showCheckup());
     }
 
     /** Token 只有一份，输入界面就是「软件更新」里那个面板，这里只负责跳过去。 */
@@ -1917,6 +2011,22 @@ final class ForkPane {
             }
         } catch (Throwable ignored) {
         }
+        try {
+            String raw = prefs.getString("results", "");
+            if (raw != null && raw.length() > 0) {
+                JSONObject object = new JSONObject(raw);
+                java.util.Iterator<String> keys = object.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONArray row = object.optJSONArray(key);
+                    if (row == null || row.length() < 4) continue;
+                    String[] value = new String[row.length()];
+                    for (int i = 0; i < row.length(); i++) value[i] = row.optString(i, "");
+                    results.put(key, value);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         Set<String> saved = prefs.getStringSet("selected", null);
         if (saved != null) selected.addAll(saved);
         if (forks != null && !prefs.getBoolean("selectedReady", false)) {
@@ -1939,6 +2049,22 @@ final class ForkPane {
                 object.put(entry.getKey(), entry.getValue());
             }
             prefs.edit().putString("kinds", object.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 上一次检测的结论落盘：下次进页面先按这份画，等新一轮跑完再整体换掉。 */
+    private void saveResults() {
+        try {
+            JSONObject object = new JSONObject();
+            for (Map.Entry<String, String[]> entry : results.entrySet()) {
+                String[] row = entry.getValue();
+                if (row == null) continue;
+                JSONArray array = new JSONArray();
+                for (int i = 0; i < row.length; i++) array.put(row[i] == null ? "" : row[i]);
+                object.put(entry.getKey(), array);
+            }
+            prefs.edit().putString("results", object.toString()).apply();
         } catch (Throwable ignored) {
         }
     }

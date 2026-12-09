@@ -33,6 +33,9 @@ final class TrackAdapter extends BaseAdapter {
 
         void onExpandToggle(TrackedItem item);
 
+        /** 点卡片本身（图标、标题、状态行）：展开或收起详情；多选模式下换成勾选。 */
+        void onRowTap(TrackedItem item);
+
         void onOpenRelease(TrackedItem item);
 
         void onOpenAsset(TrackedItem item, TrackedItem.Asset asset);
@@ -116,10 +119,12 @@ final class TrackAdapter extends BaseAdapter {
                 ? LayoutInflater.from(context).inflate(R.layout.item_track, parent, false)
                 : convertView;
         final TrackedItem item = items.get(position);
-        // ripple-only foreground: the row's own card background stays untouched.
-        // 只在新建时挂一次：它与行内容无关，原来每次绑定都新建一份 RippleDrawable，
-        // 检测期间每 400ms 全量重绑一次就是几十个多余对象。
-        if (fresh) view.setForeground(Ui.ripple(context, null, 20));
+        // 按压反馈挂在卡片本身，不再挂在整行：整行的高度包含卡片下面 8dp 的空隙，
+        // 水波纹一摊开就是一块把空隙也涂进来的灰底，卡片边缘还会被切成直角。
+        // 只在新建时挂一次，避免每次绑定都新建一份 RippleDrawable。
+        if (fresh) {
+            view.findViewById(R.id.cardBox).setForeground(Ui.ripple(context, null, 20));
+        }
 
         TextView iconFallback = view.findViewById(R.id.tvIconFallback);
         ImageView icon = view.findViewById(R.id.ivIcon);
@@ -131,8 +136,8 @@ final class TrackAdapter extends BaseAdapter {
         ImageView expand = view.findViewById(R.id.btnItemExpand);
         TextView status = view.findViewById(R.id.tvStatusLine);
         View details = view.findViewById(R.id.details);
+        View headerRow = view.findViewById(R.id.headerRow);
         TextView compare = view.findViewById(R.id.tvCompare);
-        TextView published = view.findViewById(R.id.tvPublished);
         TextView body = view.findViewById(R.id.tvBody);
         LinearLayout assetList = view.findViewById(R.id.assetList);
         TextView release = view.findViewById(R.id.btnRelease);
@@ -174,8 +179,8 @@ final class TrackAdapter extends BaseAdapter {
             status.setOnClickListener(v -> callback.onStatusClick(item));
             status.setClickable(true);
         } else {
-            status.setOnClickListener(null);
-            status.setClickable(false);
+            status.setOnClickListener(v -> callback.onRowTap(item));
+            status.setClickable(true);
         }
         check.setImageResource(statusInfo.latest ? R.drawable.ic_check : R.drawable.ic_refresh);
         check.setImageTintList(ColorStateList.valueOf(statusInfo.latest ? Theme.good : Theme.textSecondary));
@@ -185,25 +190,9 @@ final class TrackAdapter extends BaseAdapter {
         expand.setRotation(open ? 180f : 0f);
 
         if (open) {
-            String compareText = buildCompare(item, pkg);
-            if ("auto".equals(item.pkgMatch)) {
-                compareText = compareText + "\n" + context.getString(R.string.pkg_auto);
-            } else if ("manual".equals(item.pkgMatch)) {
-                compareText = compareText + "\n" + context.getString(R.string.pkg_manual);
-            } else if ("apk".equals(item.pkgMatch)) {
-                compareText = compareText + "\n" + context.getString(R.string.pkg_apk);
-            }
-            if (item.atomFallback) {
-                compareText = compareText + "\nAtom 兜底：无附件与变更说明";
-            }
-            compare.setText(compareText);
-            String stamp = item.latestPublishedDate.isEmpty()
-                    ? (item.checkedAt > 0 ? "上次检测 " + Format.relative(item.checkedAt) : "还没有检测过")
-                    : "发布于 " + item.latestPublishedDate;
-            if (item.latestPreTag != null && !item.latestPreTag.isEmpty()) {
-                stamp = stamp + "  ·  预发 " + item.latestPreTag;
-            }
-            published.setText(stamp);
+            // 详情里只留一条版本对比：当前版本 / 最新版本。判定结论（已是最新、有新版本）
+            // 上面那行状态已经说了，发布时间和预发号在 Release 说明里也有，不必在这里再排三行。
+            compare.setText(buildCompare(item, pkg));
             String text = item.latestBody == null ? "" : item.latestBody.trim();
             if (text.isEmpty()) {
                 body.setText("（这个 Release 没有填写说明）");
@@ -217,6 +206,9 @@ final class TrackAdapter extends BaseAdapter {
             release.setVisibility(item.effectiveUrl().isEmpty() ? View.GONE : View.VISIBLE);
         }
 
+        // 图标 + 标题这一块整体可点：原来只有整行被 ListView 当作条目点击时才展开，
+        // 展开后点同一块反而收不回去（详情里的可点控件把这记点击吃掉了）。
+        headerRow.setOnClickListener(v -> callback.onRowTap(item));
         check.setOnClickListener(v -> callback.onCheck(item));
         more.setOnClickListener(v -> callback.onMore(item, v));
         expand.setOnClickListener(v -> callback.onExpandToggle(item));
@@ -260,11 +252,19 @@ final class TrackAdapter extends BaseAdapter {
         }
 
         int best = AssetPicker.recommend(item, item.packageName);
+        // 推荐的那个挪到最前面：安装包一多，推荐项排在中间等于还得翻。
+        List<TrackedItem.Asset> ordered = new ArrayList<>(item.assets);
+        TrackedItem.Asset recommended = null;
+        if (best >= 0 && best < ordered.size()) {
+            recommended = ordered.remove(best);
+            ordered.add(0, recommended);
+        }
         boolean showAll = assetsOpen.contains(item.id);
-        int limit = showAll ? item.assets.size() : Math.min(item.assets.size(), 6);
+        int limit = showAll ? ordered.size() : Math.min(ordered.size(), 6);
         for (int i = 0; i < limit; i++) {
-            boolean highlight = i == best && isApk(item.assets.get(i));
-            container.addView(assetRow(item, item.assets.get(i), highlight), assetRowParams());
+            TrackedItem.Asset asset = ordered.get(i);
+            boolean highlight = asset == recommended && isApk(asset);
+            container.addView(assetRow(item, asset, highlight), assetRowParams());
         }
         if (item.assets.size() > 6) {
             TextView more = new TextView(context);
@@ -424,21 +424,14 @@ final class TrackAdapter extends BaseAdapter {
         return "";
     }
 
+    /** 只要两件事：当前装的什么版本、仓库最新是什么版本。 */
     private String buildCompare(TrackedItem item, String pkg) {
         String latest = item.effectiveTag().isEmpty() ? "—" : item.effectiveTag();
         String installed = pkg.isEmpty() ? "" : installedVersion(pkg);
         if (installed.isEmpty()) {
-            return "最新版本 " + latest + " · 本机未安装";
+            return "本机未安装  ·  最新 " + latest;
         }
-        String verdict;
-        if (VersionCompare.sameVersion(latest, installed)) {
-            verdict = "✓ 已是最新" + noteFor(latest, installed);
-        } else if (VersionCompare.isNewer(latest, installed)) {
-            verdict = "↑ 可以更新";
-        } else {
-            verdict = "本地版本领先于跟踪版本";
-        }
-        return "已安装 " + installed + "  →  最新 " + latest + "\n" + verdict;
+        return "当前 " + installed + "  ·  最新 " + latest;
     }
 
     private Status describe(TrackedItem item, String pkg) {

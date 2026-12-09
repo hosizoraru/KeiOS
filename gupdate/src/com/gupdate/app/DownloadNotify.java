@@ -48,6 +48,15 @@ final class DownloadNotify {
      * 这里只负责把它收掉。
      */
     static void watch(final Context context, final long id, final String name) {
+        watch(context, id, name, null);
+    }
+
+    /**
+     * 同上，但任务失败时回调一下：镜像回退需要在这一刻知道「这条走不通了」，
+     * 才有机会换下一条地址重下，而不是留一个失败条目让用户自己发现。
+     */
+    static void watch(final Context context, final long id, final String name,
+                      final Runnable onFailed) {
         stopWatch();
         final Context app = context.getApplicationContext();
         watcher = new Runnable() {
@@ -57,8 +66,17 @@ final class DownloadNotify {
                 long status = state[0];
                 long done = state[1];
                 long total = state[2];
-                if (status == DownloadManager.STATUS_SUCCESSFUL
-                        || status == DownloadManager.STATUS_FAILED) {
+                if (status == DownloadManager.STATUS_FAILED) {
+                    watcher = null;
+                    if (onFailed != null) {
+                        try {
+                            onFailed.run();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return;
+                }
+                if (status == DownloadManager.STATUS_SUCCESSFUL) {
                     watcher = null;
                     return;
                 }

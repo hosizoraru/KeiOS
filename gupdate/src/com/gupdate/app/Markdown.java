@@ -30,7 +30,7 @@ final class Markdown {
     static CharSequence render(String source, int textColor, int faint, int accent, int codeBg) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         if (source == null) return out;
-        String text = source.replace("\r\n", "\n").replace('\r', '\n');
+        String text = plain(source);
         boolean fenced = false;
         String[] lines = text.split("\n");
         for (String raw : lines) {
@@ -77,6 +77,19 @@ final class Markdown {
             out.append('\n');
         }
         return out;
+    }
+
+
+    /**
+     * Release 说明几乎都带 HTML：GitHub 的折叠更新日志是 details/summary，不少项目还夹着
+     * img、br。这些标签以前原样排在屏幕上，读者看到的是“&lt;details&gt;”
+     * “&lt;summary&gt;Changelog&lt;/summary&gt;”这种原文。
+     *
+     * <p>处理原则：summary 的内容当一行小标题留下来（那正是这段想显示的字），
+     * 换行类标签变换行，其余标签全部丢掉，再把常见实体还原成字符。
+     */
+    private static String plain(String source) {
+        return ReleaseText.plain(source);
     }
 
     private static void appendInline(SpannableStringBuilder out, String line, int accent) {

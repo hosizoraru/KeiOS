@@ -19,6 +19,8 @@ public final class Tests {
         classifier();
         links();
         merges();
+        releaseText();
+        discoverRank();
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         if (failed > 0) System.exit(1);
     }
@@ -206,6 +208,40 @@ public final class Tests {
         Merge.Plan emptyKey = Merge.plan(Arrays.asList(localA),
                 Arrays.asList(new Merge.Entry("", "坏行", "sig")));
         check("合并：没有 id 的行直接丢掉", emptyKey.added.isEmpty());
+    }
+
+    // ---------------------------------------------------------------- release notes
+
+    /** 折叠日志和散装 HTML 都得压成能读的几行，不能把 "&lt;details&gt;" 原样摆给用户。 */
+    private static void releaseText() {
+        String folded = "<details><summary>What's Changed</summary>"
+                + "<p>Add GeckoView</p><li>Fix crash on rotate</li></details>";
+        String out = ReleaseText.plain(folded);
+        check("说明：summary 变成一行标题", out.contains("\u25B8 What's Changed"));
+        check("说明：标签一个不剩", !out.contains("<") && !out.contains(">"));
+        check("说明：段落变成换行", out.contains("Add GeckoView\n"));
+
+        String entities = "&lt;html&gt; &amp; &quot;quoted&quot; &nbsp;end";
+        String plain = ReleaseText.plain(entities);
+        check("说明：实体还原", plain.contains("<html> & \"quoted\"") && plain.contains(" end"));
+
+        String br = "line1<br/>line2<br />line3";
+        check("说明：br 换行", ReleaseText.plain(br).split("\n").length == 3);
+
+        check("说明：null 安全", ReleaseText.plain(null).isEmpty());
+        check("说明：多余空行收成一段", !ReleaseText.plain("a\n\n\n\nb").contains("\n\n\n"));
+    }
+
+    // ---------------------------------------------------------------- discover ranking
+
+    /** 搜 kazumi 时 Predidit/Kazumi 必须压过 KazumiRules——这条以前只靠一次手工搜索验证。 */
+    private static void discoverRank() {
+        check("发现：名字完全等于排第一", DiscoverRank.rank("kazumi", "kazumi") == 0);
+        check("发现：前缀第二", DiscoverRank.rank("KazumiRules", "kazumi") == 1);
+        check("发现：中间包含第三", DiscoverRank.rank("Predidit-Kazumi-Web", "kazumi") == 2);
+        check("发现：只有描述命中垫底", DiscoverRank.rank("notes", "kazumi") == 3);
+        check("发现：大小写无关", DiscoverRank.rank("Kazumi", "KAZUMI") == 0);
+        check("发现：空查询不算命中", DiscoverRank.rank("anything", "  ") == 3);
     }
 
     // ---------------------------------------------------------------- harness

@@ -51,6 +51,9 @@ final class InstallFlow {
     /** 安装授权 / 存储权限弹走之前记下的那条，回来接着下。 */
     private TrackedItem pendingItem;
     private TrackedItem.Asset pendingAsset;
+    /** 批量更新时的排队：一条下完（成功或失败）再放下一个。 */
+    private final java.util.List<TrackedItem> batchQueue = new java.util.ArrayList<>();
+    private boolean batchRunning;
 
     InstallFlow(MainActivity act) {
         this.act = act;
@@ -71,9 +74,11 @@ final class InstallFlow {
                 if (done == null) return;
                 DownloadNotify.stopWatch();
                 if (!DownloadHelper.isFinished(act, id)) {
-                    DownloadNotify.failed(act, done.asset == null ? "" : done.asset.name,
-                            "系统下载器报告失败");
-                    toast("下载失败：" + done.label);
+                    String why = DownloadHelper.failReason(act, id);
+                    if (why.isEmpty()) why = "系统下载器报告失败";
+                    DownloadNotify.failed(act, done.asset == null ? "" : done.asset.name, why);
+                    toast("下载失败：" + done.label + "（" + why + "）");
+                    advanceBatch();
                     return;
                 }
                 DownloadNotify.finished(act, done.asset == null ? "" : done.asset.name);
@@ -84,10 +89,12 @@ final class InstallFlow {
                     landed.delete();
                     DownloadNotify.failed(act, done.asset.name, "文件校验不通过，已删除");
                     toast("文件校验不通过，已删除，请再下一次");
+                    advanceBatch();
                     return;
                 }
                 DownloadHelper.cleanOld(act, 3, landed);
                 offerInstall(done, id);
+                advanceBatch();
             }
         };
         IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
@@ -119,6 +126,13 @@ final class InstallFlow {
     // ------------------------------------------------------------------ 入口
 
     void download(final TrackedItem item, final TrackedItem.Asset asset) {
+        download(item, asset, false);
+    }
+
+    /**
+     * @param quiet 批量排队时用：一条一条地“已加入下载”会刷屏，失败仍然照常报。
+     */
+    void download(final TrackedItem item, final TrackedItem.Asset asset, final boolean quiet) {
         String name = asset.name == null ? "" : asset.name.toLowerCase(Locale.ROOT);
         if (!name.endsWith(".apk")) {
             toast("这个文件不是 APK，交给浏览器处理");
@@ -147,7 +161,7 @@ final class InstallFlow {
         // 在它手里只会得到一个 404。公共仓库走这条路也一样能下，省得分两条逻辑。
         String token = TrackStore.token(act);
         if (TokenFetch.usable(token)) {
-            startTokenDownload(item, asset, token.trim());
+            startTokenDownload(item, asset, token.trim(), quiet);
             return;
         }
         if (Build.VERSION.SDK_INT < 29
@@ -158,18 +172,112 @@ final class InstallFlow {
             toast("需要存储权限才能下载，请再点一次下载");
             return;
         }
-        long id = DownloadHelper.enqueue(act, asset,
-                item.displayName() + " · " + Format.size(asset.size));
+        final String label = item.displayName() + " · " + Format.size(asset.size);
+        long id = DownloadHelper.enqueue(act, asset, label);
         if (id == DownloadHelper.NOT_OURS) {
             toast("无法创建下载任务，改用浏览器");
             act.openUrl(asset.url);
             return;
         }
-        pending.put(id,
-                new Pending(item.displayName() + " · " + Format.size(asset.size), item, asset));
+        pending.put(id, new Pending(label, item, asset));
         // 系统下载器有自己的通知，但只有一个笼统状态；再发一条带百分比的，两条路就一致了
-        DownloadNotify.watch(act, id, asset.name == null ? "" : asset.name);
-        toast("已加入下载，进度看通知栏");
+        DownloadNotify.watch(act, id, asset.name == null ? "" : asset.name,
+                () -> retryWithMirror(item, asset, label, id));
+        if (!quiet) toast("已加入下载，进度看通知栏");
+    }
+
+    /**
+     * 批量更新。内部下载模式下排成一条队列：一个下完（成功、失败或校验不过）再放下一个，
+     * 每次只占一条下载任务，镜像回退、进度通知、失败原因都还是单条那套，不会互相覆盖。
+     *
+     * <p>外部下载模式没法把 N 个链接一次丢给浏览器（一次只能发一个 VIEW 意图），
+     * 所以改成一张清单：一行一个，点一行跳一次浏览器，装完回来点下一个。
+     */
+    void batch(final java.util.List<TrackedItem> items) {
+        if (items == null || items.isEmpty()) {
+            toast("现在没有可更新的条目");
+            return;
+        }
+        Settings settings = act.settingsNow();
+        if (settings != null && settings.externalDownload) {
+            act.showBatchSheet(items);
+            return;
+        }
+        if (batchRunning) {
+            toast("上一批还在下，等它跑完");
+            return;
+        }
+        if (!Perm.install(act)) {
+            Ui.confirm(act, "需要安装授权",
+                    "批量更新要装好几个包，先把“允许安装应用”打开再来。",
+                    () -> Perm.openInstallSettings(act));
+            return;
+        }
+        batchQueue.clear();
+        for (TrackedItem item : items) {
+            if (AssetPicker.pick(item, item.packageName) != null) batchQueue.add(item);
+        }
+        if (batchQueue.isEmpty()) {
+            toast("这些条目都没有可下载的安装包");
+            return;
+        }
+        int queued = batchQueue.size();
+        batchRunning = true;
+        startNextBatch();
+        toast(TokenFetch.usable(TrackStore.token(act))
+                ? "已排入 " + queued + " 个下载，一个下完自动接下一个"
+                : "已排入 " + queued + " 个下载，逐个进行，进度看通知栏");
+    }
+
+    private void startNextBatch() {
+        while (batchRunning && !batchQueue.isEmpty()) {
+            TrackedItem item = batchQueue.remove(0);
+            TrackedItem.Asset asset = AssetPicker.pick(item, item.packageName);
+            if (asset == null) continue;
+            download(item, asset, true);
+            return;
+        }
+        if (batchQueue.isEmpty()) batchRunning = false;
+    }
+
+    private void advanceBatch() {
+        if (batchRunning) startNextBatch();
+    }
+
+    /**
+     * 直连失败后的第二跳：换一个镜像地址重下，并把 pending 挪到新 id，完成广播才能接上。
+     * 每退一格都记下来，下一包一开始就走能通的那个，不会再演一次这次失败。
+     * 退到底（两个代理也都不行）就停，不无限重试。
+     */
+    private void retryWithMirror(TrackedItem item, TrackedItem.Asset asset, String label,
+                                 long failedId) {
+        pending.remove(failedId);
+        if (asset == null || asset.url == null || asset.url.isEmpty()) return;
+        String why = DownloadHelper.failReason(act, failedId);
+        if (why.isEmpty()) why = "下载器报错";
+        String next = Mirrors.escalate(act, asset.url);
+        if (next == null) {
+            // 直连和两个镜像都试过了：内置下载在这台机器/这条网络上就是走不通，
+            // 交给浏览器是唯一还剩下的路，比留一句“稍后再试”有用。
+            toast("内置下载没成功（" + why + "），已改用浏览器");
+            act.openUrl(asset.url);
+            advanceBatch();
+            return;
+        }
+        TrackedItem.Asset again = new TrackedItem.Asset();
+        again.name = asset.name;
+        again.size = asset.size;
+        again.url = next;
+        long id = DownloadHelper.enqueue(act, again, label);
+        if (id == DownloadHelper.NOT_OURS) {
+            toast("换镜像重下也没能创建任务");
+            advanceBatch();
+            return;
+        }
+        pending.put(id, new Pending(label, item, asset));
+        DownloadNotify.watch(act, id, asset.name == null ? "" : asset.name,
+                () -> retryWithMirror(item, asset, label, id));
+        toast("直连失败（" + why + "），已改用镜像重试");
     }
 
     /** 权限弹窗回来后要不要接着下：只有确实记着一条没做完的才续。 */
@@ -213,7 +321,7 @@ final class InstallFlow {
 
     /** 带 Token 的下载：自己拉流，落在应用私有目录，装的时候经 ApkProvider 交出去。 */
     private void startTokenDownload(final TrackedItem item, final TrackedItem.Asset asset,
-                                    final String token) {
+                                    final String token, final boolean quiet) {
         final String label = item.displayName() + " · " + Format.size(asset.size);
         final String name = asset.name == null ? "" : asset.name;
         final long declared = asset.size;
@@ -221,10 +329,13 @@ final class InstallFlow {
         // 发不出去（通知权限没开）就直说，免得又是一次「点了没反应」。
         boolean shown = DownloadNotify.progress(act, name, 0, declared);
         boolean queued = TokenFetch.busy();
-        if (queued) {
-            toast("已排队，前一个下完自动开始");
-        } else {
-            toast(shown ? "已开始下载，进度看通知栏" : "已开始下载，但通知权限没开，看不到进度");
+        if (!quiet) {
+            if (queued) {
+                toast("已排队，前一个下完自动开始");
+            } else {
+                toast(shown ? "已开始下载，进度看通知栏"
+                        : "已开始下载，但通知权限没开，看不到进度");
+            }
         }
         TokenFetch.start(act, item, asset, token,
                 (done, total) -> DownloadNotify.progress(act, name, done,
@@ -238,6 +349,7 @@ final class InstallFlow {
                         }
                         DownloadNotify.failed(act, name, error);
                         toast("下载失败：" + error);
+                        advanceBatch();
                         return;
                     }
                     if (!DownloadHelper.matchesDigest(file, asset.digest)) {
@@ -245,12 +357,14 @@ final class InstallFlow {
                         file.delete();
                         DownloadNotify.failed(act, name, "文件校验不通过，已删除");
                         toast("文件校验不通过，已删除，请再下一次");
+                        advanceBatch();
                         return;
                     }
                     DownloadNotify.finished(act, name);
                     // 先落盘再弹框：界面这时可能已经没了，回来还得靠这条记录补装
                     PendingStore.save(act, file, label, item, asset);
                     ApkProvider.cleanOld(act, 3, file);
+                    advanceBatch();
                     if (act.isFinishing() || act.isDestroyed()) return;
                     offerInstall(new Pending(label, item, asset, file), DownloadHelper.NOT_OURS);
                     // 弹框已经出来了，盘上那条记录就没用了；用户不装也不会下次再弹
@@ -305,6 +419,14 @@ final class InstallFlow {
     }
 
     private void fireInstaller(final Pending one) {
+        Settings settings = act.settingsNow();
+        if (settings != null && settings.autoInstall) {
+            boolean opened = one.localFile != null
+                    ? DownloadHelper.installFile(act, one.localFile)
+                    : DownloadHelper.install(act, one.downloadId);
+            if (!opened) toast("无法启动安装器，请到下载目录手动安装");
+            return;
+        }
         Ui.confirm(act, "下载完成",
                 (one.label == null ? "安装包" : one.label) + " 已下载，现在安装？",
                 () -> {

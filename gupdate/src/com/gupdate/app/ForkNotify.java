@@ -350,11 +350,14 @@ final class ForkNotify {
             JSONObject param = new JSONObject();
             param.put("protocol", 1);
             param.put("updatable", true);
-            // enableFloat = 「通知更新时是否自动展开」，必须一直是 false：进度每推进一条就更新一次，
-            // 开着它等于用户刚收起的小岛又被拉回大岛。islandFirstFloat 只在第一条进度上放行。
-            param.put("enableFloat", !state.running);
+            // enableFloat = 「通知更新时是否自动展开」。结果态以前也开着，于是连着几个项目派发时
+            // 每更新一次都把岛重新弹成大岛，看着像冒出来好几个；现在只靠 islandFirstFloat
+            // 在每轮第一次出现时展开，后续更新只改内容，同一个岛原地刷新。
+            param.put("enableFloat", false);
             param.put("islandFirstFloat", state.running ? !floatedThisRun : true);
-            param.put("timeout", state.running ? 6 : 1);
+            // 结果态原来只停 1 秒，一闪就没，紧接着下一条又弹，更像一串岛。给 8 秒看完，
+            // 期间来的新结果继续复用同一个 notifyId，不会另起一个岛。
+            param.put("timeout", state.running ? 6 : 8);
             param.put("business", BUSINESS);
             param.put("notifyId", String.valueOf(NOTIFICATION_ID));
             param.put("orderId", "fork_check");

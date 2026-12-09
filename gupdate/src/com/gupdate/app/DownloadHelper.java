@@ -143,7 +143,9 @@ final class DownloadHelper {
         DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
         if (manager == null) return NOT_OURS;
         String name = safeName(asset.name);
-        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(asset.url));
+        // 记忆里有能用的镜像前缀就直接改写：主路径不加任何探测等待。
+        DownloadManager.Request request = new DownloadManager.Request(
+                Uri.parse(Mirrors.route(context, asset.url)));
         request.setTitle(label == null || label.isEmpty() ? name : label);
         request.setDescription(name);
         request.setMimeType("application/vnd.android.package-archive");
@@ -323,6 +325,55 @@ final class DownloadHelper {
             return true;
         } catch (Exception error) {
             return false;
+        }
+    }
+
+    /**
+     * 失败原因的人话版本。系统下载器只往库里写一个错误码，不翻译的话界面里就只剩
+     * “下载失败”四个字，用户没法判断是网络、空间还是被系统拦了。
+     */
+    static String failReason(Context context, long id) {
+        if (id == NOT_OURS) return "没有下载任务";
+        DownloadManager manager = (DownloadManager) context.getSystemService(
+                Context.DOWNLOAD_SERVICE);
+        if (manager == null) return "系统下载器不可用";
+        android.database.Cursor cursor = null;
+        try {
+            cursor = manager.query(new DownloadManager.Query().setFilterById(id));
+            if (cursor == null || !cursor.moveToFirst()) return "任务已被系统清掉";
+            int status = cursor.getInt(cursor.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_STATUS));
+            if (status != DownloadManager.STATUS_FAILED) return "";
+            int reason = cursor.getInt(cursor.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_REASON));
+            // HTTP 出错时 reason 就是状态码本身，先认这一段。
+            if (reason >= 400 && reason <= 599) {
+                return "HTTP " + reason + "（服务器拒绝了这次请求）";
+            }
+            switch (reason) {
+                case DownloadManager.ERROR_INSUFFICIENT_SPACE:
+                    return "存储空间不足";
+                case DownloadManager.ERROR_FILE_ALREADY_EXISTS:
+                    return "同名文件已存在";
+                case DownloadManager.ERROR_FILE_ERROR:
+                    return "写文件失败，存储不可写";
+                case DownloadManager.ERROR_HTTP_DATA_ERROR:
+                    return "HTTP 数据中断";
+                case DownloadManager.ERROR_UNHANDLED_HTTP_CODE:
+                    return "服务器返回了下载器不认的状态";
+                case DownloadManager.ERROR_TOO_MANY_REDIRECTS:
+                    return "重定向过多";
+                case 1007: // ERROR_BLOCKED：常量在旧 android.jar 里没有，只能写字面值
+                    return "被系统拦截（下载器策略或省电限制）";
+                case DownloadManager.ERROR_CANNOT_RESUME:
+                    return "无法续传，得重新下";
+                default:
+                    return "错误码 " + reason;
+            }
+        } catch (Exception error) {
+            return "读不到失败原因";
+        } finally {
+            if (cursor != null) cursor.close();
         }
     }
 

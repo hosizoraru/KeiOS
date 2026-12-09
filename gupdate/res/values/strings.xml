@@ -236,4 +236,9 @@
     <string name="add_link_duplicate">已在列表里：%1$s</string>
     <string name="add_link_done">已添加 %1$s</string>
     <string name="add_link_failed">没添加：%1$s</string>
+    <string name="batch_hint">有 %1$d 个更新可用</string>
+    <string name="batch_hint_default">有更新可用</string>
+    <string name="batch_action">全部更新</string>
+    <string name="opt_auto_install">下载完直接装</string>
+    <string name="opt_auto_install_desc">开着时下载完成直接拉起系统安装器，不再弹“现在安装？”；签名不符、包名不一致这类异常仍然会先说明。</string>
 </resources>

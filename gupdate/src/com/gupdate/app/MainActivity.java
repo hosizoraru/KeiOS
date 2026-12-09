@@ -7,7 +7,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -28,7 +30,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.PopupMenu;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -124,6 +126,9 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private boolean pulling;
     private UpdateChecker.Run currentRun;
     private boolean selectionMode;
+    /** 头部下面那条“全部更新”横幅：只在真有东西可升的时候出现。 */
+    private LinearLayout batchBar;
+    private TextView batchHint;
     private boolean launchCheckStarted;
     /** 用户已经手动刷了某一页：这一轮冷启动就不要再自动跑另一页，免得一次手势冒出两路检测。 */
     private volatile boolean launchCheckCancelled;
@@ -147,10 +152,18 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     private boolean forkMode;
     private ForkPane forkPane;
     private View forkRoot;
+    private DiscoverPane discoverPane;
+    private View discoverRoot;
+    private SettingsPane settingsPane;
+    private View settingsRoot;
+    /** 0 = 软件更新，1 = Fork 跟进，2 = 发现，3 = 设置。forkMode 是 page == 1 的旧名字。 */
+    private int page;
+    /** 从哪一页点进设置页的：侧滑返回要回到那一页，不是一律回软件更新。 */
+    private int settingsReturnPage = 0;
     private LinearLayout bottomBar;
-    private final LinearLayout[] bottomCells = new LinearLayout[2];
-    private final ImageView[] bottomIcons = new ImageView[2];
-    private final TextView[] bottomLabels = new TextView[2];
+    private final LinearLayout[] bottomCells = new LinearLayout[3];
+    private final ImageView[] bottomIcons = new ImageView[3];
+    private final TextView[] bottomLabels = new TextView[3];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -194,6 +207,10 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         emptyStateView = findViewById(R.id.emptyState);
         selectionBar = findViewById(R.id.selectionBar);
         selectionCountView = findViewById(R.id.tvSelectionCount);
+        batchBar = findViewById(R.id.batchBar);
+        batchHint = findViewById(R.id.tvBatchHint);
+        TextView batchAction = findViewById(R.id.btnBatchUpdate);
+        if (batchAction != null) batchAction.setOnClickListener(v -> batchUpdate());
 
         settings = Settings.load(this);
         sortMode = settings.sortMode;
@@ -208,7 +225,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
         // 右上角统一成「刷新 + 更多」：两个页面同一个位置、同一个图标，点下去刷当前这一页。
         findViewById(R.id.btnRefresh).setOnClickListener(v -> onHeaderRefresh());
-        findViewById(R.id.btnMenu).setOnClickListener(v -> showMenu());
+        findViewById(R.id.btnMenu).setOnClickListener(v -> openSettings());
         findViewById(R.id.btnSearchClose).setOnClickListener(v -> searchInput.setText(""));
         findViewById(R.id.btnEmptyAction).setOnClickListener(v -> pickFile());
         cancelView.setOnClickListener(v -> {
@@ -325,7 +342,33 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         host.addView(forkRoot, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 底栏本体透明，真正的视觉是里面那枚胶囊，页面滚动时不会撞上一条硬边。
+        // 「发现」是后加的第三页，坏了不该拖垮前两页：单独兜住。
+        try {
+            DiscoverPane discover = new DiscoverPane(this);
+            View discoverView = discover.view();
+            discoverView.setVisibility(View.GONE);
+            host.addView(discoverView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            discoverPane = discover;
+            discoverRoot = discoverView;
+        } catch (Throwable error) {
+            Crash.note(this, "discover " + error);
+        }
+
+        // 「设置」是第四页：原来底栏那三个入口和各页的 ⋯ 菜单都收在这里。
+        try {
+            SettingsPane settingsPage = new SettingsPane(this);
+            View settingsView = settingsPage.view();
+            settingsView.setVisibility(View.GONE);
+            host.addView(settingsView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            settingsPane = settingsPage;
+            settingsRoot = settingsView;
+        } catch (Throwable error) {
+            Crash.note(this, "settings " + error);
+        }
+
+        // 底部胶囊：三页的直接入口，设置页只是临时停一下，所以它照样压在下面。
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackgroundColor(Color.TRANSPARENT);
@@ -361,7 +404,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         rebuildBottomBar();
     }
 
-    /** 胶囊外壳 + 两格，只在构建时做一次；切页只改状态，不重建视图。 */
+    /** 胶囊外壳 + 三格，只在构建时做一次；切页只改状态，不重建视图。 */
     private void rebuildBottomBar() {
         if (bottomBar == null) return;
         bottomBar.removeAllViews();
@@ -370,21 +413,17 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         capsule.setOrientation(LinearLayout.HORIZONTAL);
         capsule.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable shell = new GradientDrawable();
-        // 半透明白：内容从底下滚过去时能隐约看见，跟参考图一个路子。不做阴影，
-        // 只留一圈几乎看不见的描边定边界，阴影在浅色下会晕成灰框。
         shell.setColor(withAlpha(Theme.card, 0xB8));
         shell.setCornerRadius(dp(27));
         shell.setStroke(Math.max(1, dp(1) / 2), withAlpha(Theme.softStroke, 0x59));
         capsule.setBackground(shell);
-        capsule.setElevation(0);
         capsule.setClipToOutline(false);
-        // 内边距给选中胶囊留出呼吸位，选中块的四角不会顶到外壳。
         capsule.setPadding(dp(5), dp(4), dp(5), dp(4));
 
-        String[] labels = {"软件更新", "Fork 跟进"};
-        int[] icons = {R.drawable.ic_refresh, R.drawable.ic_swap};
-        for (int i = 0; i < 2; i++) {
-            final boolean fork = i == 1;
+        String[] labels = {"软件更新", "Fork 跟进", "发现"};
+        int[] icons = {R.drawable.ic_refresh, R.drawable.ic_swap, R.drawable.ic_search};
+        for (int i = 0; i < labels.length; i++) {
+            final int target = i;
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
@@ -396,14 +435,14 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
             TextView text = new TextView(this);
             text.setText(labels[i]);
-            text.setTextSize(11f);
+            text.setTextSize(10.5f);
             text.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             textParams.topMargin = dp(2);
             cell.addView(text, textParams);
 
-            cell.setOnClickListener(v -> setForkMode(fork));
+            cell.setOnClickListener(v -> setPage(target));
             LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             cellParams.leftMargin = dp(3);
@@ -420,16 +459,15 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         paintBottomBar();
     }
 
-    /** 只刷新两格的选中态：底、图标、文字、字重。 */
+    /** 只刷新三格的选中态：底、图标、文字、字重。设置页不属于三格，都不亮。 */
     private void paintBottomBar() {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < bottomCells.length; i++) {
             LinearLayout cell = bottomCells[i];
             if (cell == null) continue;
-            boolean active = (i == 1) == forkMode;
+            boolean active = i == page;
             GradientDrawable background = new GradientDrawable();
             background.setCornerRadius(dp(21));
             background.setColor(active ? withAlpha(Theme.soft, 0xFF) : Color.TRANSPARENT);
-            // 选中块不再描边：底色差已经够分辨，多一条线反而显硬。
             cell.setBackground(background);
             if (bottomIcons[i] != null) {
                 bottomIcons[i].setColorFilter(active ? Theme.accent : Theme.textSecondary);
@@ -447,6 +485,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
+
     /** Fork 页手动刷新时叫一声：这一轮冷启动的「软件更新」自动检测就不必再跑了。 */
     void skipPendingLaunchCheck() {
         launchCheckCancelled = true;
@@ -458,17 +497,53 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     private void setForkMode(boolean on) {
-        forkMode = on;
-        if (screen != null) screen.setVisibility(on ? View.GONE : View.VISIBLE);
-        if (forkRoot != null) forkRoot.setVisibility(on ? View.VISIBLE : View.GONE);
-        paintBottomBar();
-        if (on) {
-            if (searchInput != null) {
-                searchInput.clearFocus();
-                hideKeyboard();
-            }
-            if (forkPane != null) forkPane.onShown();
+        setPage(on ? 1 : 0);
+    }
+
+    /** 切页的唯一入口：四页共用一棵视图树，切页只换可见性，不重建。 */
+    void setPage(int target) {
+        int next = target < 0 || target > 3 ? 0 : target;
+        if (next == 2 && discoverRoot == null) {
+            toast("发现页这一版没装上");
+            next = page;
         }
+        if (next == 3 && settingsRoot == null) {
+            toast("设置页这一版没装上");
+            next = page;
+        }
+        page = next;
+        forkMode = next == 1;
+        if (screen != null) screen.setVisibility(next == 0 ? View.VISIBLE : View.GONE);
+        if (forkRoot != null) forkRoot.setVisibility(next == 1 ? View.VISIBLE : View.GONE);
+        if (discoverRoot != null) discoverRoot.setVisibility(next == 2 ? View.VISIBLE : View.GONE);
+        if (settingsRoot != null) settingsRoot.setVisibility(next == 3 ? View.VISIBLE : View.GONE);
+        // 设置页是整页表单，底栏压在上面会盖住最后两行；进来就收起来，退回三页再放回来。
+        if (bottomBar != null) bottomBar.setVisibility(next == 3 ? View.GONE : View.VISIBLE);
+        paintBottomBar();
+        if (next != 0 && searchInput != null) {
+            searchInput.clearFocus();
+            hideKeyboard();
+        }
+        if (next == 1 && forkPane != null) forkPane.onShown();
+        if (next == 2 && discoverPane != null) discoverPane.onShown();
+        if (next == 3 && settingsPane != null) settingsPane.onShown();
+    }
+
+    /** 右上角的三点：两个页面都走这里，统一落到设置页。 */
+    void openSettings() {
+        if (page != 3) settingsReturnPage = page;
+        setPage(3);
+    }
+
+    /** 设置页侧滑返回（以及返回键）：回到进来之前那一页。 */
+    void backFromSettings() {
+        int back = settingsReturnPage == 3 ? 0 : settingsReturnPage;
+        setPage(back);
+    }
+
+    /** 设置页里「Fork 跟进」那一组，内容由 Fork 页自己给，省得两边抄一样的行。 */
+    void buildForkSettingsRows(LinearLayout body) {
+        if (forkPane != null) forkPane.buildSettingsRows(body);
     }
 
     /**
@@ -532,6 +607,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             autoMatchPackages();
             adapter.notifyDataSetChanged();
             updateHeader();
+            syncNewTracked();
             installFlow.resumeAfterPermission();
             installFlow.resumeStoredInstall();
         }
@@ -557,6 +633,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     protected void onDestroy() {
         // Let the Fork page drop whatever it still has in flight before the view tree goes away.
         if (forkPane != null) forkPane.onDestroy();
+        if (discoverPane != null) discoverPane.onDestroy();
         if (installFlow != null) installFlow.detach();
         worker.shutdownNow();
         if (isFinishing()) CheckService.stop(this);
@@ -1676,7 +1753,78 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         failedView.setAlpha(failedCount > 0 ? 1f : 0.6f);
         paintStatPills();
 
+        int updatable = 0;
+        for (TrackedItem item : allItems) {
+            if (!item.supported() || item.latestTag.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (VersionCompare.isNewer(item.effectiveTag(), installed)) updatable++;
+        }
+        if (batchBar != null) {
+            boolean show = updatable > 0 && !selectionMode;
+            batchBar.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show && batchHint != null) {
+                batchHint.setText(getString(R.string.batch_hint, updatable));
+            }
+        }
+
         styleFilterBar();
+    }
+
+    /** 真正能“点一下就升级”的那批：已装、有新版、且当前版本没被用户忽略。 */
+    private List<TrackedItem> updatable() {
+        List<TrackedItem> out = new ArrayList<>();
+        for (TrackedItem item : allItems) {
+            if (!item.supported() || item.latestTag.isEmpty()) continue;
+            String installed = installedVersion(item.packageName);
+            if (installed.isEmpty()) continue;
+            if (!VersionCompare.isNewer(item.effectiveTag(), installed)) continue;
+            if (item.ignoredCurrent()) continue;
+            out.add(item);
+        }
+        return out;
+    }
+
+    private void batchUpdate() {
+        List<TrackedItem> targets = updatable();
+        if (targets.isEmpty()) {
+            toast("现在没有可更新的条目");
+            return;
+        }
+        installFlow.batch(targets);
+    }
+
+    /**
+     * 外部下载模式下的批量：一次只能发一个 VIEW 意图，所以给一张清单，
+     * 一行一个，点谁跳谁，装完回来再点下一个。
+     */
+    void showBatchSheet(List<TrackedItem> targets) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView note = new TextView(this);
+        note.setText("外部下载模式：一次只能交给浏览器一个链接。点一行跳一次下载，"
+                + "装完回来看下一个。");
+        note.setTextColor(Theme.textSecondary);
+        note.setTextSize(11.5f);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(dp(10), 0, dp(10), dp(6));
+        body.addView(note);
+        int rows = 0;
+        for (TrackedItem item : targets) {
+            final TrackedItem.Asset asset = AssetPicker.pick(item, item.packageName);
+            if (asset == null) continue;
+            addSheetRowText(body, R.drawable.ic_download, item.displayName(),
+                    "最新 " + item.effectiveTag() + " · 点一下跳浏览器", v -> {
+                        dismissSheet();
+                        openUrl(asset.url);
+                    });
+            rows++;
+        }
+        if (rows == 0) {
+            toast("这些条目都没有可下载的安装包");
+            return;
+        }
+        showSheetText("全部更新 · " + rows + " 个", body, true, null);
     }
 
     /** 让当前生效的那一枚数字胶囊看起来是生效的：和筛选栏用同一套「加粗 = 选中」约定。 */
@@ -1722,6 +1870,30 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
     }
 
     // ------------------------------------------------------------ list
+
+    /**
+     * 从「发现 → 详情」加的追踪项是在另一个 Activity 里落盘的，回到这里时要补上。
+     * 只追加不替换：已列表里那些项的检测状态、卡片缓存都留着，主路径不受影响。
+     */
+    private void syncNewTracked() {
+        try {
+            List<TrackedItem> stored = TrackStore.load(this);
+            if (stored.size() == allItems.size()) return;
+            java.util.Set<String> known = new java.util.HashSet<>();
+            for (TrackedItem item : allItems) known.add(item.id);
+            boolean added = false;
+            for (TrackedItem item : stored) {
+                if (known.contains(item.id)) continue;
+                allItems.add(item);
+                added = true;
+            }
+            if (!added) return;
+            applyFilter();
+            updateHeader();
+            toast("已加入 " + (stored.size() - known.size()) + " 个跟踪项，下拉可立即检测");
+        } catch (Throwable ignored) {
+        }
+    }
 
     private void applyFilter() {
         List<TrackedItem> visible = new ArrayList<>();
@@ -1942,32 +2114,38 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         startCheck(allItems, false);
     }
 
-    private void showMenu() {
+    /**
+     * 原来 ⋯ 菜单里的全部内容，现在原样交给设置页渲染：动作、副标题、排序规则都不用抄第二份，
+     * 设置页只是把它塞进一个能滚的整页里。调用方只负责分组标题。
+     */
+    /** 设置页「软件更新」这一块：只影响主列表的排序、下载和数据进出。 */
+    LinearLayout buildUpdateBody() {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(0, 0, 0, dp(10));
-        actions.addView(quickAction(R.drawable.ic_add, R.string.add_link_title, v -> {
-            dismissSheet();
-            showAddSheet("");
-        }), weightParams());
-        actions.addView(quickAction(R.drawable.ic_share, R.string.export_title, v -> {
-            dismissSheet();
-            showExportSheet();
-        }), weightParams());
-        actions.addView(quickAction(R.drawable.ic_download, R.string.import_title, v -> {
-            dismissSheet();
-            pickFile();
-        }), weightParams());
-        actions.addView(quickAction(R.drawable.ic_star, R.string.menu_starlist, v -> {
-            dismissSheet();
-            showStarList();
-        }), weightParams());
-        body.addView(actions);
+        // 四个动作原来是一排方块按钮，和上下那些设置行不是一套语法；
+        // 改成同样的行：图标 + 标题 + 一句说明 + 箭头，整页只有一种列表。
+        addSheetRow(body, R.drawable.ic_add, R.string.add_link_title,
+                "粘贴 GitHub 链接，自动识别包名", v -> {
+                    dismissSheet();
+                    showAddSheet("");
+                });
+        addSheetRow(body, R.drawable.ic_share, R.string.export_title,
+                "把跟踪列表和检测结果导出成文件", v -> {
+                    dismissSheet();
+                    showExportSheet();
+                });
+        addSheetRow(body, R.drawable.ic_download, R.string.import_title,
+                "从文件恢复跟踪列表", v -> {
+                    dismissSheet();
+                    pickFile();
+                });
+        addSheetRow(body, R.drawable.ic_star, R.string.menu_starlist,
+                "从收藏或任意列表批量导入", v -> {
+                    dismissSheet();
+                    showStarList();
+                });
 
-        // 顺序按「多久动一次」排：天天点的在上面，配完就不用管的沉到底。
         addSheetRow(body, R.drawable.ic_swap, R.string.menu_sort,
                 sortLabel() + " · " + (orderAsc ? getString(R.string.order_asc)
                         : getString(R.string.order_desc)), v -> {
@@ -1979,13 +2157,28 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     dismissSheet();
                     showCheckSettings();
                 });
+        if (failedCount > 0) {
+            addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
+                    getString(R.string.menu_retry_failed_count, failedCount), v -> {
+                        dismissSheet();
+                        retryFailed();
+                    });
+        }
+        return body;
+    }
+
+    /** 设置页「通用设置」这一块：两个页面共用同一份 token、主题、通知和权限。 */
+    LinearLayout buildCommonBody() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
         addSheetRow(body, R.drawable.ic_share, R.string.menu_fetch_mode,
-                TextUtils.isEmpty(TrackStore.token(this)) ? "未填写 · 限流自动兜底" : "已填写 · 限流自动兜底", v -> {
+                TextUtils.isEmpty(TrackStore.token(this)) ? "未填写 · 两页共用" : "已填写 · 两页共用", v -> {
                     dismissSheet();
                     showFetchSheet();
                 });
         addSheetRow(body, R.drawable.ic_refresh, R.string.menu_auto_check,
-                settings.autoCheckOnLaunch ? "开 · 打开就检测一遍"
+                settings.autoCheckOnLaunch ? "开 · 两页打开都检测一遍"
                         : "关 · 只在手动刷新时检测", v -> {
                     settings.autoCheckOnLaunch = !settings.autoCheckOnLaunch;
                     settings.save(this);
@@ -1994,13 +2187,6 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                             ? "冷启动会自动检测，Fork 页也照旧"
                             : "冷启动和 Fork 页都不再自动检测", Toast.LENGTH_SHORT).show();
                 });
-        if (failedCount > 0) {
-            addSheetRow(body, R.drawable.ic_refresh, R.string.menu_retry_failed,
-                    getString(R.string.menu_retry_failed_count, failedCount), v -> {
-                        dismissSheet();
-                        retryFailed();
-                    });
-        }
         addSheetRow(body, R.drawable.ic_clock, R.string.menu_history, "最近 30 次", v -> {
             dismissSheet();
             showHistory();
@@ -2024,8 +2210,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             dismissSheet();
             startActivity(new Intent(this, PermissionsActivity.class));
         });
-
-        showSheet(R.string.menu, body, false, null);
+        return body;
     }
 
     private interface IntSink {
@@ -2267,6 +2452,11 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
                     settings.externalDownload = value;
                     settings.save(this);
                 });
+        addToggle(body, R.string.opt_auto_install, R.string.opt_auto_install_desc,
+                settings.autoInstall, value -> {
+                    settings.autoInstall = value;
+                    settings.save(this);
+                });
 
         showSheet(R.string.menu_check_settings, body, true, null);
     }
@@ -2451,8 +2641,12 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
             dismissSheet();
             return;
         }
-        if (forkMode) {
-            setForkMode(false);
+        if (page == 3) {
+            backFromSettings();
+            return;
+        }
+        if (page != 0) {
+            setPage(0);
             return;
         }
         if (selectionMode) {
@@ -2493,6 +2687,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         selection.clear();
         if (item != null) selection.add(item.id);
         selectionBar.setVisibility(View.VISIBLE);
+        if (batchBar != null) batchBar.setVisibility(View.GONE);
         adapter.applySelection(true, selection);
         updateSelectionBar();
     }
@@ -2524,6 +2719,7 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
         selection.clear();
         selectionBar.setVisibility(View.GONE);
         adapter.applySelection(false, selection);
+        updateHeader();
     }
 
     private void updateSelectionBar() {
@@ -2726,11 +2922,22 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     /** 同一个底部面板，标题直接给字符串：Fork 页的菜单没有对应的 string 资源。 */
     void showSheetText(CharSequence titleText, View body, boolean tall, final Runnable onSave) {
-        sheets.showText(titleText, body, tall, onSave, forkMode && forkRoot != null ? forkRoot : screen);
+        sheets.showText(titleText, body, tall, onSave, currentPageRoot());
     }
 
     void closeSheet() {
         sheets.dismiss();
+    }
+
+    /**
+     * 模糊背景用当前真正可见的那一页。弹层本身挂在 content 根上，所以它的可见性和这里无关；
+     * 但让 Glass 去模糊一个 GONE 的页面，等于这一层浮在纯色上，白丢一层毛玻璃。
+     */
+    private View currentPageRoot() {
+        if (page == 1 && forkRoot != null) return forkRoot;
+        if (page == 2 && discoverRoot != null) return discoverRoot;
+        if (page == 3 && settingsRoot != null) return settingsRoot;
+        return screen;
     }
 
     private void dismissSheet() {
@@ -2838,74 +3045,115 @@ public final class MainActivity extends Activity implements TrackAdapter.Callbac
 
     @Override
     public void onMore(final TrackedItem item, View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, R.string.menu_open_repo);
-        menu.getMenu().add(0, 2, 1, R.string.menu_copy);
-        menu.getMenu().add(0, 3, 2, R.string.menu_copy_pkg);
+        // 还是从 ⋮ 这个按钮下面弹出来，但不再用系统 PopupMenu（直角白块、没法圆角），
+        // 改成自绘的圆角卡：同一套图标 + 单行标题，阴影跟着卡片走。
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.card);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(1, Theme.stroke);
+        card.setBackground(bg);
+        card.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        PopupWindow window = new PopupWindow(card, dp(228),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+
+        popupRow(card, R.drawable.ic_chevron, getString(R.string.menu_open_repo), window,
+                () -> openUrl(item.repoUrl));
+        popupRow(card, R.drawable.ic_share, getString(R.string.menu_copy), window,
+                () -> copy(item.repoKey()));
+        if (!TextUtils.isEmpty(item.packageName)) {
+            popupRow(card, R.drawable.ic_share, getString(R.string.menu_copy_pkg), window,
+                    () -> copy(item.packageName));
+        }
         if (!item.assets.isEmpty()) {
-            menu.getMenu().add(0, 7, 3, R.string.menu_probe);
+            popupRow(card, R.drawable.ic_search, getString(R.string.menu_probe), window,
+                    () -> probeAssetPackage(item));
         }
         if (item.ignoredCurrent()) {
-            menu.getMenu().add(0, 9, 4, "取消忽略 " + item.effectiveTag());
+            popupRow(card, R.drawable.ic_bell, "取消忽略 " + item.effectiveTag(), window, () -> {
+                item.ignoredTag = "";
+                TrackStore.save(MainActivity.this, allItems);
+                adapter.notifyDataSetChanged();
+                updateHeader();
+                toast("已取消忽略");
+            });
         } else if (!item.latestTag.isEmpty()) {
-            menu.getMenu().add(0, 8, 4, "忽略 " + item.effectiveTag());
+            popupRow(card, R.drawable.ic_bell, "忽略 " + item.effectiveTag(), window, () -> {
+                item.ignoredTag = item.effectiveTag();
+                TrackStore.save(MainActivity.this, allItems);
+                adapter.notifyDataSetChanged();
+                updateHeader();
+                toast("已忽略 " + item.ignoredTag + "，出现新版本会重新提示");
+            });
         }
-        menu.getMenu().add(0, 5, 4, R.string.menu_bind);
+        popupRow(card, R.drawable.ic_add, getString(R.string.menu_bind), window,
+                () -> showBindPicker(item));
         if (!TextUtils.isEmpty(item.packageName)) {
-            menu.getMenu().add(0, 6, 4, R.string.menu_unbind);
+            popupRow(card, R.drawable.ic_close, getString(R.string.menu_unbind), window, () -> {
+                item.packageName = "";
+                item.pkgMatch = "";
+                TrackStore.save(MainActivity.this, allItems);
+                adapter.notifyDataSetChanged();
+                updateHeader();
+                toast(getString(R.string.bind_cleared));
+            });
         }
-        menu.getMenu().add(0, 4, 5, R.string.menu_remove);
-        menu.setOnMenuItemClickListener(entry -> {
-            switch (entry.getItemId()) {
-                case 1:
-                    openUrl(item.repoUrl);
-                    return true;
-                case 2:
-                    copy(item.repoKey());
-                    return true;
-                case 3:
-                    if (TextUtils.isEmpty(item.packageName)) {
-                        toast("这条没有包名");
-                    } else {
-                        copy(item.packageName);
-                    }
-                    return true;
-                case 7:
-                    probeAssetPackage(item);
-                    return true;
-                case 8:
-                    item.ignoredTag = item.effectiveTag();
-                    TrackStore.save(MainActivity.this, allItems);
-                    adapter.notifyDataSetChanged();
-                    updateHeader();
-                    toast("已忽略 " + item.ignoredTag + "，出现新版本会重新提示");
-                    return true;
-                case 9:
-                    item.ignoredTag = "";
-                    TrackStore.save(MainActivity.this, allItems);
-                    adapter.notifyDataSetChanged();
-                    updateHeader();
-                    toast("已取消忽略");
-                    return true;
-                case 5:
-                    showBindPicker(item);
-                    return true;
-                case 6:
-                    item.packageName = "";
-                    item.pkgMatch = "";
-                    TrackStore.save(MainActivity.this, allItems);
-                    adapter.notifyDataSetChanged();
-                    updateHeader();
-                    toast(getString(R.string.bind_cleared));
-                    return true;
-                case 4:
-                    confirmRemove(item);
-                    return true;
-                default:
-                    return false;
-            }
+        popupRow(card, R.drawable.ic_close, getString(R.string.menu_remove), window,
+                () -> confirmRemove(item));
+
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setOutsideTouchable(true);
+        window.setFocusable(true);
+        window.setElevation(dp(12));
+        // 右边缘对齐 ⋮ 按钮：卡片宽 228dp，按钮就在屏幕右侧，不这么偏会顶出屏幕。
+        int shift = anchor.getWidth() - dp(228);
+        window.showAsDropDown(anchor, shift, dp(4));
+    }
+
+    /** 弹出菜单的一行：图标 + 单行标题，点了先收面板再干活。 */
+    private void popupRow(LinearLayout parent, int iconRes, CharSequence title,
+                          final PopupWindow window, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(12), dp(14), dp(12));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(Theme.textSecondary));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        iconParams.rightMargin = dp(12);
+        row.addView(icon, iconParams);
+
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextSize(14f);
+        label.setTextColor(Theme.textPrimary);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0x00000000);
+        shape.setCornerRadius(dp(12));
+        row.setBackground(Ui.ripple(this, shape, 12));
+        row.setOnClickListener(v -> {
+            window.dismiss();
+            action.run();
         });
-        menu.show();
+        parent.addView(row);
+    }
+
+    @Override
+    public void onRowTap(TrackedItem item) {
+        if (selectionMode) {
+            toggleSelection(item);
+        } else {
+            onExpandToggle(item);
+        }
     }
 
     @Override

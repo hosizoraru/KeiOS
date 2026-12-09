@@ -21,6 +21,8 @@ final class Settings {
 
     /** APK 交给系统浏览器（第三方下载器）而不是内置 DownloadManager。 */
     boolean externalDownload = false;
+    /** 下完直接拉起系统安装器，不再多问一句“现在安装？”——批量更新时这句会被点 N 次。 */
+    boolean autoInstall = false;
     /** system / light / dark */
     String displayMode = "system";
 
@@ -70,6 +72,7 @@ final class Settings {
             settings.scanSystem = o.optBoolean("scanSystem", false);
             settings.deepProfile = o.optBoolean("deepProfile", false);
             settings.externalDownload = o.optBoolean("externalDownload", false);
+            settings.autoInstall = o.optBoolean("autoInstall", false);
             settings.displayMode = o.optString("displayMode", "system");
             settings.sortMode = o.optInt("sortMode", 0);
             settings.orderAsc = o.optBoolean("orderAsc", false);
@@ -102,6 +105,7 @@ final class Settings {
             o.put("scanSystem", scanSystem);
             o.put("deepProfile", deepProfile);
             o.put("externalDownload", externalDownload);
+            o.put("autoInstall", autoInstall);
             o.put("displayMode", displayMode);
             o.put("sortMode", sortMode);
             o.put("orderAsc", orderAsc);

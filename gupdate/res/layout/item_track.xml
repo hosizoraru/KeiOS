@@ -6,6 +6,7 @@
     android:paddingBottom="8dp">
 
     <LinearLayout
+        android:id="@+id/cardBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_card"
@@ -16,6 +17,7 @@
         android:paddingBottom="10dp">
 
         <LinearLayout
+            android:id="@+id/headerRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -149,53 +151,49 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/tvCompare"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="49dp"
                 android:layout_marginEnd="6dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvCompare"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="?attr/kTextPrimary"
-                    android:textSize="13.5sp" />
-
-                <TextView
-                    android:id="@+id/tvPublished"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:textColor="?attr/kTextSecondary"
-                    android:textSize="11.5sp" />
-
-                <TextView
-                    android:id="@+id/tvBody"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:ellipsize="end"
-                    android:lineSpacingExtra="2dp"
-                    android:maxLines="8"
-                    android:textColor="?attr/kTextSecondary"
-                    android:textSize="13sp" />
-            </LinearLayout>
+                android:textColor="?attr/kTextPrimary"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:id="@+id/assetList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="49dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="6dp"
                 android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/tvBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="49dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_asset_row"
+                android:ellipsize="end"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="8"
+                android:paddingStart="11dp"
+                android:paddingTop="9dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="9dp"
+                android:textColor="?attr/kTextSecondary"
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/btnRelease"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginTop="2dp"
+                android:layout_marginStart="49dp"
+                android:layout_marginTop="4dp"
                 android:background="@drawable/bg_pill_ghost"
                 android:paddingStart="14dp"
                 android:paddingTop="7dp"
